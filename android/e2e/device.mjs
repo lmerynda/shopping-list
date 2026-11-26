@@ -3,7 +3,8 @@
 // emulator, emulator-5580 on AVD "shoplist", is served by a private adb server on 5039).
 // The emulator is the test device. The user's phone is a final check only: a physical device is refused unless ON_PHONE=1.
 import {execFileSync, spawn} from 'node:child_process';
-import {existsSync, mkdirSync, writeFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 
@@ -73,7 +74,22 @@ export const isDeviceDropout = message => /device '?[\w.:-]*'? not found|device 
 // The 5039 adb server was restarted under a run the same day, and every device dropped until it found them again, so a
 // dropout waits for the device and retries once.
 export function adb(...args) {
-  const run = () => execFileSync(adbPath, args, {encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe']});
+  if (args[0] === 'shell' && args[1] === 'input') assertAppInFront(`input ${args.slice(2).join(' ')}`);
+  return adbWithin(60000, ...args);
+}
+
+/**
+ * Taps, keys and typing go to whatever is in front. On the phone the user took over mid-run (2026-11-26) and the test
+ * typed into Chrome, so every input first checks that this app has focus. mFocusedApp, not mCurrentFocus: a menu or
+ * dialog of the app is a window named "Pop-Up Window" without the package.
+ */
+export function assertAppInFront(action) {
+  const focus = adbWithin(60000, 'shell', 'dumpsys window | grep -m1 mFocusedApp').trim();
+  if (!focus.includes(pkg)) throw new Error(`${action}: app not in front, stopping (${focus})`);
+}
+
+function adbWithin(timeout, ...args) {
+  const run = () => execFileSync(adbPath, args, {encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe']});
   try {
     return run();
   } catch (error) {
@@ -162,9 +178,7 @@ export async function clearText(id) {
 
 /** App-only screenshots into e2e/results/: refuses when anything but the app is in front. */
 export function shot(name) {
-  // mFocusedApp, not mCurrentFocus: a menu or dialog of the app is a window named "Pop-Up Window" without the package.
-  const focus = adb('shell', 'dumpsys', 'window').match(/mFocusedApp=.*/)?.[0] ?? '';
-  if (!focus.includes(pkg)) throw new Error(`screenshot ${name}: app not in front (${focus})`);
+  assertAppInFront(`screenshot ${name}`);
   const file = path.join(resultsDir, name + '.png');
   writeFileSync(file, execFileSync(adbPath, ['exec-out', 'screencap', '-p']));
   console.log(`  shot ${path.relative(process.cwd(), file)}`);
@@ -197,6 +211,21 @@ export function record(name) {
 export function dropApiTunnel() {
   const open = adb('reverse', '--list');
   if (/\btcp:4000\b/.test(open)) adb('reverse', '--remove', 'tcp:4000');
+}
+
+/**
+ * Installs the debug APK unless the device already has this exact build. On the phone every adb install raises a Play
+ * Protect scan dialog that blocks until someone answers it, and the 28 MB copy over wireless debugging takes over a
+ * minute (2026-11-26).
+ */
+export function installApp() {
+  const local = createHash('sha256').update(readFileSync(apk)).digest('hex');
+  const installed = adb('shell', `p=$(pm path ${pkg} | cut -d: -f2) && [ -n "$p" ] && sha256sum $p || true`).split(/\s/)[0];
+  if (installed === local) {
+    console.log('  this build is already installed');
+    return;
+  }
+  adbWithin(300000, 'install', '-r', apk.replaceAll('\\', '/'));
 }
 
 export function launch() {

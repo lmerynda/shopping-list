@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {adb, apk, control, dropApiTunnel, launch, pkg, shot, sleep, tap, typeText, waitFor, waitForControl, waitForGone} from './device.mjs';
+import {adb, installApp, control, dropApiTunnel, launch, pkg, shot, sleep, tap, typeText, waitFor, waitForControl, waitForGone} from './device.mjs';
 
 const API = 'http://127.0.0.1:4000';
 const step = label => console.log(`- ${label}`);
@@ -69,7 +69,7 @@ const wife = await call('/api/test/login', {method: 'POST', body: {email: wifeEm
 
 step('offline first: fresh install, a list made with no server');
 offline();
-adb('install', '-r', apk.replaceAll('\\', '/'));
+installApp();
 adb('shell', 'pm', 'clear', pkg);
 launch();
 await waitForControl('new_list');

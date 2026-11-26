@@ -3,9 +3,14 @@
 //   ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/members.mjs
 // The partner account is driven through the REST API, as the PWA would.
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {
-  adb, apk, clearText, control, controls, dropApiTunnel, launch, nodes, pkg, record, screenText, shot, sleep, tap, typeText, waitFor,
+  adb, installApp, adbPath, clearText, control, controls, dropApiTunnel, launch, nodes, pkg, record, screenText, shot, sleep, tap, typeText, waitFor,
   waitForControl, waitForGone,
 } from './device.mjs';
 
@@ -35,10 +40,28 @@ async function serverEventually(label, check, ms = 20000) {
   throw new Error(`server never showed ${label}: ${last?.message}`);
 }
 
-/** Lists and items the app still has to push, read from its Room database (debug builds allow run-as). */
+/**
+ * Lists and items the app still has to push, read from a copy of its Room database (debug builds allow run-as).
+ * A retail phone has no sqlite3 binary (the e2e failed on one, 2026-11-26), so the files are copied off and queried here.
+ */
 function dirtyRows() {
-  const sql = "SELECT 'list', name FROM lists WHERE dirty = 1 UNION ALL SELECT 'item', name FROM items WHERE dirty = 1";
-  return adb('shell', `run-as ${pkg} sqlite3 databases/shopping.db "${sql}"`).trim().split(/\r?\n/).filter(Boolean);
+  const dir = mkdtempSync(path.join(tmpdir(), 'shopping-db-'));
+  try {
+    const files = adb('shell', 'run-as', pkg, 'ls', 'databases').split(/\s+/).filter(f => /^shopping\.db(-wal|-shm)?$/.test(f));
+    for (const file of files) {
+      const bytes = execFileSync(adbPath, ['exec-out', 'run-as', pkg, 'cat', `databases/${file}`], {maxBuffer: 64 * 1024 * 1024});
+      writeFileSync(path.join(dir, file), bytes);
+    }
+    const db = new DatabaseSync(path.join(dir, 'shopping.db'));
+    try {
+      return db.prepare("SELECT 'list' AS kind, name FROM lists WHERE dirty = 1 UNION ALL SELECT 'item', name FROM items WHERE dirty = 1")
+        .all().map(row => `${row.kind}|${row.name}`);
+    } finally {
+      db.close();
+    }
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
 }
 
 async function openList(name) {
@@ -62,7 +85,7 @@ const partner = await call('/api/test/login', {method: 'POST', body: {email: par
 
 step('fresh install, online');
 adb('reverse', 'tcp:4000', 'tcp:4000');
-adb('install', '-r', apk.replaceAll('\\', '/'));
+installApp();
 adb('shell', 'pm', 'clear', pkg);
 launch();
 await waitForControl('new_list');

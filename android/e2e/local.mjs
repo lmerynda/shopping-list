@@ -3,7 +3,7 @@
 //   ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/local.mjs
 import assert from 'node:assert/strict';
 import {
-  adb, apk, control, controls, dropApiTunnel, launch, nodes, pkg, screenText, shot, sleep, tap, typeText, waitFor, waitForControl, waitForGone,
+  adb, installApp, control, controls, dropApiTunnel, launch, nodes, pkg, screenText, shot, sleep, tap, typeText, waitFor, waitForControl, waitForGone,
 } from './device.mjs';
 
 const step = label => console.log(`- ${label}`);
@@ -31,7 +31,7 @@ async function goHome() {
 
 step('fresh install, no server reachable');
 dropApiTunnel();
-adb('install', '-r', apk.replaceAll('\\', '/'));
+installApp();
 adb('shell', 'pm', 'clear', pkg);
 launch();
 await waitFor('empty home', ns => texts(ns).includes('No lists yet') && textOf('subtitle', ns) === '0 items to buy');
@@ -123,17 +123,19 @@ shot('10-confirm-delete');
 tap('confirm_delete');
 await waitFor('home without Temp', n => textOf('title', n) === 'Groceries' && !control('list_row_Temp', n) && !!control('list_row_Weekend', n));
 
-step('settings: not signed in, sign-in placeholder, dark theme');
+step('settings: not signed in, sign-in placeholder, theme toggle');
+// Until a theme is chosen the app follows the device's dark mode (the phone runs dark, the emulator light).
+const systemDark = /Night mode: yes/.test(adb('shell', 'cmd', 'uimode', 'night'));
 tap('settings');
 ns = await waitForControl('dark_theme');
 assert.ok(texts(ns).includes('Not signed in'));
-assert.equal(control('dark_theme', ns).checked, false);
+assert.equal(control('dark_theme', ns).checked, systemDark, 'follows the device theme');
 tap('sign_in');
 await waitFor('sign-in placeholder', n => textOf('title', n) === 'Sign in');
 tap('back');
 await waitForControl('dark_theme');
 tap('dark_theme');
-await waitFor('dark theme on', n => control('dark_theme', n)?.checked === true);
+await waitFor('theme flipped', n => control('dark_theme', n)?.checked === !systemDark);
 shot('11-settings-dark');
 tap('back');
 await waitForControl('list_row_Weekend');
@@ -156,7 +158,7 @@ assert.equal(ns.filter(n => n.id.startsWith('list_row_')).length, 1);
 assert.equal(textOf('subtitle', ns), '2 items to buy');
 tap('settings');
 ns = await waitForControl('dark_theme');
-assert.equal(control('dark_theme', ns).checked, true, 'dark theme persisted');
+assert.equal(control('dark_theme', ns).checked, !systemDark, 'the chosen theme persisted');
 tap('back');
 await waitForControl('list_row_Weekend');
 shot('14-relaunch-home');
