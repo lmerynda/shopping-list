@@ -170,6 +170,15 @@ export function shot(name) {
   console.log(`  shot ${path.relative(process.cwd(), file)}`);
 }
 
+/**
+ * Cuts the app off from the local API by removing only this project's tunnel. `adb reverse --remove-all` would also
+ * drop other projects' tunnels on a shared device (the phone runs Commander's tests too).
+ */
+export function dropApiTunnel() {
+  const open = adb('reverse', '--list');
+  if (/\btcp:4000\b/.test(open)) adb('reverse', '--remove', 'tcp:4000');
+}
+
 export function launch() {
   adb('shell', 'am', 'start', '-W', '-n', `${pkg}/.MainActivity`);
 }

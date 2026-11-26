@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {
-  adb, apk, clearText, control, controls, launch, nodes, pkg, screenText, shot, sleep, tap, typeText, waitFor,
+  adb, apk, clearText, control, controls, dropApiTunnel, launch, nodes, pkg, screenText, shot, sleep, tap, typeText, waitFor,
   waitForControl, waitForGone,
 } from './device.mjs';
 
@@ -218,7 +218,7 @@ console.log(`  dirty right after the delete: ${JSON.stringify(dirtyRows())}`);
 await serverEventually('no dirty rows', async () => assert.deepEqual(dirtyRows(), []), 10000);
 
 step('sign out with an unsynced offline edit asks first: cancel keeps it, confirm clears the device');
-adb('reverse', '--remove-all');
+dropApiTunnel();
 await openList('Groceries');
 await typeText('add_item_field', 'Offline only');
 tap('add_item_submit');

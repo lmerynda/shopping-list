@@ -3,7 +3,7 @@
 //   ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/local.mjs
 import assert from 'node:assert/strict';
 import {
-  adb, apk, control, controls, launch, nodes, pkg, screenText, shot, sleep, tap, typeText, waitFor, waitForControl, waitForGone,
+  adb, apk, control, controls, dropApiTunnel, launch, nodes, pkg, screenText, shot, sleep, tap, typeText, waitFor, waitForControl, waitForGone,
 } from './device.mjs';
 
 const step = label => console.log(`- ${label}`);
@@ -30,7 +30,7 @@ async function goHome() {
 }
 
 step('fresh install, no server reachable');
-adb('reverse', '--remove-all');
+dropApiTunnel();
 adb('install', '-r', apk.replaceAll('\\', '/'));
 adb('shell', 'pm', 'clear', pkg);
 launch();

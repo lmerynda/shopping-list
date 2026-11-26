@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {adb, apk, control, launch, pkg, shot, sleep, tap, typeText, waitFor, waitForControl, waitForGone} from './device.mjs';
+import {adb, apk, control, dropApiTunnel, launch, pkg, shot, sleep, tap, typeText, waitFor, waitForControl, waitForGone} from './device.mjs';
 
 const API = 'http://127.0.0.1:4000';
 const step = label => console.log(`- ${label}`);
@@ -35,7 +35,7 @@ async function serverEventually(label, check, ms = 20000) {
 }
 
 const online = () => adb('reverse', 'tcp:4000', 'tcp:4000');
-const offline = () => adb('reverse', '--remove-all');
+const offline = () => dropApiTunnel();
 const relaunch = () => { adb('shell', 'am', 'force-stop', pkg); launch(); };
 
 async function addItem(name) {
