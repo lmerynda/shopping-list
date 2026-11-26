@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {
-  adb, apk, clearText, control, controls, dropApiTunnel, launch, nodes, pkg, screenText, shot, sleep, tap, typeText, waitFor,
+  adb, apk, clearText, control, controls, dropApiTunnel, launch, nodes, pkg, record, screenText, shot, sleep, tap, typeText, waitFor,
   waitForControl, waitForGone,
 } from './device.mjs';
 
@@ -107,6 +107,7 @@ tap('send_code');
 ns = await waitFor('a fresh code', n => /Development code: \w+/.test(textOf('dev_code', n)));
 assert.equal(textOf('code', ns), '', 'the wrong code from the first request is gone');
 assert.equal(control('sign_in_error', ns), undefined, 'and so is its error');
+shot('members-01b-fresh-code-empty');
 await typeText('code', textOf('dev_code', ns).replace('Development code: ', ''));
 tap('verify');
 // A new account gets the server's starter list "Groceries"; being the only list, it opens by itself.
@@ -145,6 +146,7 @@ tap('back');
 await waitForControl('new_list');
 
 step("the partner's shared list appears live on home, with non-ASCII names from the server");
+const stopRecording = record('members-live-sync');
 await call('/api/share-settings', {token: partner.token, method: 'PUT', body: {emails: [meEmail]}});
 const listId = randomUUID();
 const started = Date.now();
@@ -189,6 +191,7 @@ ns = await waitFor('Item 10 checked and Jabłka back', n => !control('item_Item 
 tap('checked_toggle');
 await waitForControl('checked_Item 10');
 shot('members-04-live-both-ways');
+await stopRecording();
 
 step('item boundaries: blank and 121 characters are refused, 120 is added and synced in full');
 await typeText('add_item_field', '   ');

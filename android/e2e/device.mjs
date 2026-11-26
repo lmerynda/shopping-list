@@ -2,7 +2,7 @@
 // Target device: ANDROID_SERIAL, or the only one attached. adb itself honours ANDROID_ADB_SERVER_PORT (this project's
 // emulator, emulator-5580 on AVD "shoplist", is served by a private adb server on 5039).
 // The emulator is the test device. The user's phone is a final check only: a physical device is refused unless ON_PHONE=1.
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawn} from 'node:child_process';
 import {existsSync, mkdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -168,6 +168,26 @@ export function shot(name) {
   const file = path.join(resultsDir, name + '.png');
   writeFileSync(file, execFileSync(adbPath, ['exec-out', 'screencap', '-p']));
   console.log(`  shot ${path.relative(process.cwd(), file)}`);
+}
+
+/**
+ * Starts a screen recording into e2e/results/<name>.mp4 for a flow a screenshot can't show (live updates, timing).
+ * Returns the function that stops it and pulls the file. screenrecord stops by itself after 170 s.
+ */
+export function record(name) {
+  const remote = `/sdcard/${name}.mp4`;
+  const child = spawn(adbPath, ['shell', 'screenrecord', '--size', '540x1200', '--bit-rate', '2000000', '--time-limit', '170', remote],
+    {stdio: 'ignore'});
+  const exited = new Promise(resolve => child.once('exit', resolve));
+  return async () => {
+    adb('shell', 'pkill', '-INT', 'screenrecord');
+    await Promise.race([exited, sleep(10000)]);
+    await sleep(1000); // screenrecord finishes writing the file after its process is signalled
+    const file = path.join(resultsDir, name + '.mp4');
+    writeFileSync(file, execFileSync(adbPath, ['exec-out', 'cat', remote], {maxBuffer: 200 * 1024 * 1024}));
+    adb('shell', 'rm', '-f', remote);
+    console.log(`  recording ${path.relative(process.cwd(), file)}`);
+  };
 }
 
 /**
