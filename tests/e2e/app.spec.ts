@@ -25,7 +25,9 @@ async function signIn(page: import("@playwright/test").Page, email: string, name
 }
 
 test.beforeEach(async ({ request }) => {
-  await request.post("http://127.0.0.1:4000/api/test/reset");
+  const reset = await request.post("http://127.0.0.1:4000/api/test/reset");
+  // 404 means the API on :4000 isn't running with NODE_ENV=test (e.g. a dev server was left running).
+  expect(reset.status(), "test reset refused: is a non-test API server running on port 4000?").toBe(204);
 });
 
 test("default sharing flow works end to end", async ({ browser }) => {

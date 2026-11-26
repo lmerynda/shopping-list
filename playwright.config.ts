@@ -16,7 +16,8 @@ export default defineConfig({
         DATABASE_URL: "postgresql://shopping:shopping@127.0.0.1:54329/shopping_list",
       },
       port: 4000,
-      reuseExistingServer: !process.env.CI,
+      // Never reuse: a dev server on :4000 isn't in test mode, so the per-test reset would not run.
+      reuseExistingServer: false,
       timeout: 60_000,
     },
     {
