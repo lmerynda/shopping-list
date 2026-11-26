@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {adb, installApp, control, dropApiTunnel, launch, pkg, shot, sleep, tap, typeText, waitFor, waitForControl, waitForGone} from './device.mjs';
+import {adb, installApp, control, dropApiTunnel, launch, nodes, pkg, shot, sleep, tap, typeText, waitFor, waitForControl, waitForGone} from './device.mjs';
 
 const API = 'http://127.0.0.1:4000';
 const step = label => console.log(`- ${label}`);
@@ -35,8 +35,18 @@ async function serverEventually(label, check, ms = 20000) {
 }
 
 const online = () => adb('reverse', 'tcp:4000', 'tcp:4000');
-const offline = () => dropApiTunnel();
 const relaunch = () => { adb('shell', 'am', 'force-stop', pkg); launch(); };
+/**
+ * Cuts the app off for real: dropping the tunnel leaves the app's open connections working, and a check-off made just
+ * after reached the server through one (2026-11-26). So the app restarts too, and the Party list is reopened.
+ */
+async function offline() {
+  dropApiTunnel();
+  relaunch();
+  await waitFor('Party', ns => textOf('title', ns) === 'Party' || !!control('list_row_Party', ns));
+  if (!control('add_item_field')) await openList('Party');
+  await waitForControl('add_item_field');
+}
 
 async function addItem(name) {
   await typeText('add_item_field', name);
@@ -68,7 +78,7 @@ const wifeEmail = `wife${tag}@example.com`;
 const wife = await call('/api/test/login', {method: 'POST', body: {email: wifeEmail, displayName: 'Wife'}});
 
 step('offline first: fresh install, a list made with no server');
-offline();
+dropApiTunnel(); // before the app exists, so no connection to cut
 installApp();
 adb('shell', 'pm', 'clear', pkg);
 launch();
@@ -136,14 +146,22 @@ const party = await serverEventually('Party shared with the partner', async () =
 step('live: the partner adds an item through the API; it appears on the device');
 const started = Date.now();
 await call(`/api/lists/${party.id}/items`, {token: wife.token, method: 'POST', body: {id: randomUUID(), name: 'Dip'}});
-await waitForControl('item_Dip', 5000);
-const liveMs = Date.now() - started;
-console.log(`  Dip on screen ${liveMs} ms after the partner's request`);
-assert.ok(liveMs < 3000, `live update took ${liveMs} ms`);
+// One uiautomator read of the screen takes 1 to 3 s on the emulator (2.8 s on 2026-11-26, which failed this check at
+// 3.7 s), so the time is taken at the start of the read that found Dip: the app had it on screen within that time
+// plus the read itself.
+let liveMs;
+for (const end = started + 10000; liveMs === undefined && Date.now() < end;) {
+  const readStart = Date.now();
+  const seen = !!control('item_Dip', nodes());
+  if (seen) liveMs = readStart - started;
+  console.log(`  read at ${readStart - started} ms took ${Date.now() - readStart} ms: Dip ${seen ? 'on screen' : 'not yet'}`);
+}
+assert.ok(liveMs !== undefined, 'Dip never appeared');
+assert.ok(liveMs < 3000, `live update took over ${liveMs} ms`);
 shot('sync-03-live');
 
 step('offline edits survive a restart and sync when the connection returns');
-offline();
+await offline();
 tap('bought_Chips');
 await waitForGone('item_Chips');
 await addItem('Salsa');
@@ -167,7 +185,7 @@ await serverEventually('the offline edits', async () => {
 step('conflict: an older offline check-off loses to a newer online re-add');
 await waitFor('Party', ns => textOf('title', ns) === 'Party' || !!control('list_row_Party', ns));
 if (!control('add_item_field')) await openList('Party');
-offline();
+await offline();
 tap('bought_Dip');
 await waitForGone('item_Dip');
 await sleep(1500);
