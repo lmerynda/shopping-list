@@ -1,10 +1,13 @@
 package com.lmerynda.shoppinglist.ui
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 
 // The PWA's palette (src/styles.css, :root and [data-theme="dark"]).
 private val Light = lightColorScheme(
@@ -52,12 +55,31 @@ private val Dark = darkColorScheme(
     outline = Color(0xFF8B938B),
     outlineVariant = Color(0xFF414942),
     error = Color(0xFFFFB4AB),
-    onError = Color(0xFFFFFFFF),
+    // Dark text on the pale dark-theme error: white on it was about 1.9:1.
+    onError = Color(0xFF690005),
     errorContainer = Color(0xFF93000A),
     onErrorContainer = Color(0xFFFFDAD6),
 )
 
+/**
+ * One type scale for the app. Material's default tracking (0.5sp on body text) read loose; dialog titles are bold like
+ * every other title.
+ */
+private val AppTypography = Typography().let { base ->
+    base.copy(
+        headlineMedium = base.headlineMedium.copy(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.sp),
+        headlineSmall = base.headlineSmall.copy(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.sp),
+        titleLarge = base.titleLarge.copy(fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.sp),
+        titleMedium = base.titleMedium.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.1.sp),
+        bodyLarge = base.bodyLarge.copy(fontSize = 16.sp, lineHeight = 22.sp, letterSpacing = 0.15.sp),
+        bodyMedium = base.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.15.sp),
+        bodySmall = base.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.2.sp),
+        labelLarge = base.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.1.sp),
+    )
+}
+
 @Composable
 fun GroceriesTheme(dark: Boolean, content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (dark) Dark else Light, content = content)
+    MaterialTheme(colorScheme = if (dark) Dark else Light, typography = AppTypography, content = content)
 }
+

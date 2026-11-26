@@ -36,10 +36,11 @@ object AppIcons {
 
     val Add = icon("add", "M12 5v14M5 12h14")
     val ArrowBack = icon("arrowBack", "m15 18-6-6 6-6")
-    val Send = icon("send", "m9 18 6-6-6-6")
+    val ArrowUp = icon("arrowUp", "M12 19V5M6 11l6-6 6 6")
     val Close = icon("close", "M6 6l12 12M18 6 6 18")
     val Check = icon("check", "m5 12 4 4L19 6")
     val ChevronDown = icon("chevronDown", "m6 9 6 6 6-6")
+    val ChevronRight = icon("chevronRight", "m9 6 6 6-6 6")
     val ChevronUp = icon("chevronUp", "m6 15 6-6 6 6")
     val Delete = icon("delete", "M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13")
     val Group = icon(
@@ -58,6 +59,8 @@ object AppIcons {
     val Settings = icon(
         "settings", circle(12f, 12f, 3f), "M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2",
     )
+    val CloudOff = icon("cloudOff", "M7 18h10a4 4 0 0 0 1.5-7.7A6 6 0 0 0 7.2 8.3 5 5 0 0 0 7 18Z", "M4 4l16 16")
+    val Basket = icon("basket", "M4 10h16l-1.6 9.2a2 2 0 0 1-2 1.8H7.6a2 2 0 0 1-2-1.8L4 10Z", "M8 10l3-6M16 10l-3-6M9.5 14v3M14.5 14v3")
     val Email = icon("email", rect(3f, 5f, 18f, 14f, 2f), "m3 7 9 6 9-6")
 
     private val categories = mapOf(
@@ -73,6 +76,6 @@ object AppIcons {
         "pharmacy" to icon("pharmacy", rect(4f, 7f, 16f, 13f, 2f), "M9 7V4h6v3M12 10v7M8.5 13.5h7"),
     )
 
-    /** Category icon, or the list icon for "other" (as `categoryIcon` in the PWA). */
-    fun category(key: String): ImageVector = categories[key] ?: ListIcon
+    /** Category icon, or null for "other": those rows get a neutral basket instead of repeating the list icon. */
+    fun category(key: String): ImageVector? = categories[key]
 }

@@ -17,6 +17,7 @@ import {
 const API = 'http://127.0.0.1:4000';
 const step = label => console.log(`- ${label}`);
 const textOf = (id, ns = nodes()) => control(id, ns)?.text ?? '';
+const texts = ns => ns.map(n => n.text).filter(Boolean);
 const itemOrder = ns => ns.filter(n => /^item_/.test(n.id)).map(n => n.id.slice('item_'.length));
 
 async function call(path, {token, method = 'GET', body} = {}) {
@@ -121,12 +122,16 @@ await typeText('email', meEmail);
 tap('send_code');
 let ns = await waitFor('the development code', n => /Development code: \w+/.test(textOf('dev_code', n)));
 const code = textOf('dev_code', ns).replace('Development code: ', '');
-assert.ok(screenText(ns).includes(`Enter the code sent to ${meEmail}.`));
+assert.ok(texts(ns).includes('Enter the code sent to') && texts(ns).includes(meEmail), 'says where the code went');
 await typeText('code', 'ZZZZZZ');
 tap('verify');
 ns = await waitForControl('sign_in_error');
 assert.equal(textOf('sign_in_error', ns), "That code didn't work. Check it and try again.");
 shot('members-01-wrong-code');
+tap('resend_code');
+ns = await waitFor('a new code by resend', n => textOf('dev_code', n) !== `Development code: ${code}` && /Development code: \w+/.test(textOf('dev_code', n)));
+assert.equal(textOf('code', ns), '', 'a resent code starts with an empty field');
+assert.equal(control('sign_in_error', ns), undefined, 'and clears the error');
 tap('change_email');
 await waitFor('back on the email step', n => textOf('email', n) === meEmail && !!control('send_code', n));
 tap('send_code');
@@ -181,23 +186,19 @@ const names = ['Jabłka', 'Żółty ser', 'Crème fraîche', 'Item 2', 'Item 10'
 for (const name of names) {
   await call(`/api/lists/${listId}/items`, {token: partner.token, method: 'POST', body: {id: randomUUID(), name}});
 }
-ns = await waitFor('Partner list with 6 items', n => screenText(n).includes('Shared by Partner · 0 checked'), 8000);
+ns = await waitFor('Partner list with 6 items', n => textOf('list_detail_Partner list', n) === 'Shared by Partner · 6 to buy', 8000);
 console.log(`  on home ${Date.now() - started} ms after the partner created it`);
 await openList('Partner list');
 ns = await waitFor('six items', n => itemOrder(n).length === 6);
-assert.equal(textOf('subtitle', ns), 'Shared by Partner');
+assert.equal(textOf('subtitle', ns), '6 items left · Shared by Partner');
 console.log(`  order: ${itemOrder(ns).join(', ')}`);
 assert.deepEqual([...itemOrder(ns)].sort(), [...names].sort(), 'every name arrives intact');
 // Within a category the order is creation time, not text: "Item 10" stays between "Item 2" and "Item 1".
 assert.deepEqual(itemOrder(ns).filter(name => name.startsWith('Item ')), ['Item 2', 'Item 10', 'Item 1']);
 shot('members-03-partner-list');
 
-step('a member gets Settings in the menu but no Delete list');
-tap('menu');
-await waitForControl('menu_settings');
-assert.equal(control('delete_list'), undefined, 'members cannot delete');
-adb('shell', 'input', 'keyevent', 'KEYCODE_BACK');
-await waitForGone('menu_settings');
+step('a member has no list menu: deleting is the only list action, and only the owner may');
+assert.equal(control('menu', ns), undefined, 'no menu for a member');
 
 step('the member checks off Jabłka; the partner sees it completed');
 tap('bought_Jabłka');
@@ -261,6 +262,7 @@ await waitForControl('sign_out');
 tap('sign_out');
 ns = await waitForControl('confirm_sign_out');
 assert.ok(screenText(ns).includes("1 change hasn't synced yet and will be lost."), screenText(ns));
+assert.ok(texts(ns).includes('Sign out anyway'), 'the confirm says what it costs');
 shot('members-06-sign-out-confirm');
 tap('cancel');
 await waitForGone('confirm_sign_out');
@@ -272,5 +274,19 @@ await waitFor('signed out to an empty home', n => n.some(x => x.text === 'No lis
 // The item dictionary belongs to the account and goes with it ("Offline only" was in it a moment ago).
 assert.deepEqual(queryAppDb('SELECT displayName FROM item_history'), [], 'sign-out empties the dictionary');
 adb('reverse', 'tcp:4000', 'tcp:4000');
+
+step('signing in again in the same app run stays on the sign-in screen');
+// The sign-in screen kept its "signed in" state from the first visit and sent the second straight home (2026-11-26).
+tap('settings');
+await waitForControl('sign_in');
+tap('sign_in');
+await waitFor('sign-in screen', n => textOf('title', n) === 'Sign in' && !!control('email', n));
+await sleep(2500);
+ns = nodes();
+assert.equal(textOf('title', ns), 'Sign in', 'still on the sign-in screen');
+assert.ok(control('send_code', ns), 'at the email step, not the code step');
+tap('back');
+await waitForControl('sign_in');
+await goHome();
 
 console.log('members e2e passed');

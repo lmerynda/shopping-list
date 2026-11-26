@@ -8,6 +8,13 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -15,6 +22,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -81,20 +91,41 @@ class MainActivity : ComponentActivity() {
             }
             GroceriesTheme(dark) {
                 Surface(Modifier.fillMaxSize().exposeTestTags(), color = MaterialTheme.colorScheme.surface) {
-                    AppContent(app, repository, sync, api, dark)
+                    AppContent(app, repository, sync, api, theme)
                 }
             }
         }
     }
 }
 
+/**
+ * The screen on top of the back stack, with a short slide and fade: forward slides in from the right, back from the
+ * left. Each screen's view model is fetched inside its own branch.
+ */
 @Composable
-private fun AppContent(app: AppViewModel, repository: Repository, sync: SyncEngine, api: SyncApi, dark: Boolean) {
+private fun AppContent(app: AppViewModel, repository: Repository, sync: SyncEngine, api: SyncApi, theme: String?) {
     BackHandler(enabled = app.backStack.size > 1) { app.back() }
-    when (val screen = app.backStack.last()) {
+    var depth by remember { mutableIntStateOf(app.backStack.size) }
+    val forward = app.backStack.size >= depth
+    depth = app.backStack.size
+    AnimatedContent(
+        targetState = app.backStack.last(),
+        transitionSpec = {
+            val direction = if (forward) 1 else -1
+            (slideInHorizontally(tween(220)) { width -> direction * width / 6 } + fadeIn(tween(220)))
+                .togetherWith(slideOutHorizontally(tween(180)) { width -> -direction * width / 6 } + fadeOut(tween(180)))
+        },
+        label = "screen",
+    ) { screen -> ScreenContent(screen, app, repository, sync, api, theme) }
+}
+
+@Composable
+private fun ScreenContent(screen: Screen, app: AppViewModel, repository: Repository, sync: SyncEngine, api: SyncApi, theme: String?) {
+    when (screen) {
         Screen.Home -> {
             val vm: HomeViewModel = viewModel { HomeViewModel(repository) }
             val state by vm.state.collectAsStateWithLifecycle()
+            val message by app.message.collectAsStateWithLifecycle()
             LaunchedEffect(state.loaded, state.lists.size) {
                 if (state.loaded && state.lists.size == 1 && !app.autoOpenedOnlyList) {
                     app.autoOpenedOnlyList = true
@@ -103,8 +134,11 @@ private fun AppContent(app: AppViewModel, repository: Repository, sync: SyncEngi
             }
             HomeScreen(
                 state = state,
+                message = message,
+                onMessageShown = { app.message.value = null },
                 onOpenList = { app.open(Screen.ListDetail(it)) },
                 onOpenSettings = { app.open(Screen.Settings) },
+                onSignIn = { app.open(Screen.SignIn) },
                 onCreateList = { vm.createList(it) },
             )
         }
@@ -113,18 +147,27 @@ private fun AppContent(app: AppViewModel, repository: Repository, sync: SyncEngi
             val state by vm.state.collectAsStateWithLifecycle()
             val query by vm.query.collectAsStateWithLifecycle()
             val suggestions by vm.suggestions.collectAsStateWithLifecycle()
+            val syncStatus by vm.sync.collectAsStateWithLifecycle()
             ListScreen(
                 state = state,
                 query = query,
                 suggestions = suggestions,
+                sync = syncStatus,
+                messages = vm.messages,
                 onQueryChange = { vm.query.value = it },
                 onAdd = vm::add,
                 onMarkBought = { vm.markBought(it) },
                 onReAdd = { vm.reAdd(it) },
                 onDelete = { vm.delete() },
                 onBack = { app.back() },
-                onGone = { if (app.backStack.lastOrNull() == screen) app.back() },
-                onOpenSettings = { app.open(Screen.Settings) },
+                onGone = { deletedHere, name ->
+                    if (app.backStack.lastOrNull() == screen) {
+                        // Deleted elsewhere (by its owner, on another device): say why the list closed.
+                        if (!deletedHere) app.message.value = "“${name ?: "This list"}” was deleted by its owner"
+                        app.back()
+                    }
+                },
+                onSignIn = { app.open(Screen.SignIn) },
             )
         }
         Screen.Settings -> {
@@ -132,8 +175,8 @@ private fun AppContent(app: AppViewModel, repository: Repository, sync: SyncEngi
             val state by vm.state.collectAsStateWithLifecycle()
             SettingsScreen(
                 state = state,
-                dark = dark,
-                onDarkChange = { app.setDarkTheme(it) },
+                theme = theme,
+                onThemeChange = { app.setTheme(it) },
                 onSignIn = { app.open(Screen.SignIn) },
                 onShareEmailsChange = vm::setShareEmails,
                 onSignOut = { vm.signOut { app.home() } },
@@ -142,13 +185,14 @@ private fun AppContent(app: AppViewModel, repository: Repository, sync: SyncEngi
         }
         Screen.SignIn -> {
             val vm: SignInViewModel = viewModel { SignInViewModel(api, sync, repository) }
+            LaunchedEffect(Unit) { vm.start() }
             val state by vm.state.collectAsStateWithLifecycle()
             SignInScreen(
                 state = state,
                 onRequestCode = vm::requestCode,
-                onVerify = vm::verify,
+                onVerify = { code -> vm.verify(code) { app.home() } },
+                onResendCode = { vm.resendCode() },
                 onChangeEmail = vm::changeEmail,
-                onDone = { app.home() },
                 onBack = { app.back() },
             )
         }

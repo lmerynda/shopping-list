@@ -236,10 +236,12 @@ await serverEventually('Bread after signing in again', async () => {
   assert.ok(state.activeItems.some(item => item.name === 'Bread'));
 });
 
-step('sign out clears the device');
+step('sign out asks first, then clears the device');
 tap('settings');
 await waitForControl('sign_out');
 tap('sign_out');
+await waitFor('sign-out confirm', ns => textOf('sign_out_message', ns) === 'Your lists stay in your account and leave this phone until you sign in again.');
+tap('confirm_sign_out');
 await waitFor('empty home', ns => (ns.some(n => n.text === 'No lists yet')), 10000);
 shot('sync-07-signed-out');
 

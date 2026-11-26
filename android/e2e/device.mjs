@@ -57,7 +57,7 @@ export function parseNodes(xml) {
     const attr = name => unescapeXml(new RegExp(`\\b${name}="([^"]*)"`).exec(n)?.[1] ?? '');
     return {
       id: attr('resource-id'), text: attr('text'), desc: attr('content-desc'),
-      enabled: /\benabled="true"/.test(n), checked: /\bchecked="true"/.test(n),
+      enabled: /\benabled="true"/.test(n), checked: /\bchecked="true"/.test(n), selected: /\bselected="true"/.test(n),
       bounds: /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(n)?.slice(1).map(Number),
     };
   });

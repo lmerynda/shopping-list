@@ -35,6 +35,7 @@ fun rankSuggestions(
     currentListId: String,
     rows: List<HistoryRow>,
     dictionary: List<DictionaryEntry>,
+    exclude: Set<String> = emptySet(),
 ): List<Suggestion> {
     val normalizedQuery = normalizeItemName(query)
     val scored = HashMap<String, Pair<Suggestion, Double>>()
@@ -61,6 +62,7 @@ fun rankSuggestions(
 
     val collator = Collator.getInstance(Locale.ROOT)
     return scored.values
+        .filter { it.first.normalizedName !in exclude }
         .sortedWith { a, b ->
             val byScore = b.second.compareTo(a.second)
             if (byScore != 0) byScore else collator.compare(a.first.name, b.first.name)

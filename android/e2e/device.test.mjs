@@ -75,8 +75,8 @@ test('uiautomator dump parsing', () => {
     <node index="0" text="Private list &#183; 1 checked" resource-id="list_row_Weekend" class="android.view.View" content-desc="" checkable="false" checked="false" enabled="true" bounds="[0,10][100,90]" />
     <node index="1" text="" resource-id="dark_theme" content-desc="Dark theme" checkable="true" checked="true" enabled="false" bounds="[5,6][7,8]" /></hierarchy>`;
   const [row, toggle] = parseNodes(xml);
-  assert.deepEqual(row, {id: 'list_row_Weekend', text: 'Private list · 1 checked', desc: '', enabled: true, checked: false, bounds: [0, 10, 100, 90]});
-  assert.deepEqual(toggle, {id: 'dark_theme', text: '', desc: 'Dark theme', enabled: false, checked: true, bounds: [5, 6, 7, 8]});
+  assert.deepEqual(row, {id: 'list_row_Weekend', text: 'Private list · 1 checked', desc: '', enabled: true, checked: false, selected: false, bounds: [0, 10, 100, 90]});
+  assert.deepEqual(toggle, {id: 'dark_theme', text: '', desc: 'Dark theme', enabled: false, checked: true, selected: false, bounds: [5, 6, 7, 8]});
   assert.deepEqual(parseNodes(''), []);
   assert.equal(unescapeXml('&quot;a&quot; &amp; &lt;b&gt; &#x17C;&apos;'), '"a" & <b> ż\'');
 });

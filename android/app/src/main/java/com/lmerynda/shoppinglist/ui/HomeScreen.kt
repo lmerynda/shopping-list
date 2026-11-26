@@ -1,18 +1,18 @@
 package com.lmerynda.shoppinglist.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -27,8 +27,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,46 +48,57 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lmerynda.shoppinglist.db.ListSummary
 import com.lmerynda.shoppinglist.domain.validListName
 
 @Composable
-fun HomeScreen(state: HomeState, onOpenList: (String) -> Unit, onOpenSettings: () -> Unit, onCreateList: (String) -> Unit) {
+fun HomeScreen(
+    state: HomeState,
+    message: String?,
+    onMessageShown: () -> Unit,
+    onOpenList: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+    onSignIn: () -> Unit,
+    onCreateList: (String) -> Unit,
+) {
     var creating by rememberSaveable { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(message) {
+        if (message != null) {
+            onMessageShown()
+            snackbar.showSnackbar(message)
+        }
+    }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxSize()) {
             AppTopBar(
                 title = "Groceries",
-                subtitle = "${state.itemsToBuy} items to buy",
-                actions = { AvatarButton(state.accountUserId?.let { state.displayName }, onOpenSettings) },
+                subtitle = if (state.itemsToBuy > 0) "${plural(state.itemsToBuy, "item", "items")} to buy" else null,
+                actions = { AvatarButton(state.accountUserId?.let { state.displayName }, attention = state.sync.sessionLost, onOpenSettings) },
             )
+            SyncStatusLine(state.sync, onSignIn)
             Column(
                 Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 112.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 112.dp),
             ) {
-                Row(Modifier.fillMaxWidth().padding(bottom = 24.dp), verticalAlignment = Alignment.Bottom) {
-                    Column(Modifier.weight(1f)) {
-                        Overline("Your lists")
-                        Spacer(Modifier.height(4.dp))
-                        Text("Ready to shop?", fontSize = 32.sp, lineHeight = 37.sp, fontWeight = FontWeight.Bold)
-                    }
-                    CountBadge(state.lists.size, Modifier.testTag("list_count"))
-                }
                 if (state.loaded && state.lists.isEmpty()) {
-                    EmptyState(AppIcons.ListIcon, "No lists yet", "Create a list and start adding what you need.", Modifier.padding(vertical = 64.dp, horizontal = 24.dp))
-                } else {
+                    EmptyState(AppIcons.ListIcon, "No lists yet", "Create a list and start adding what you need.", Modifier.padding(vertical = 96.dp, horizontal = 24.dp))
+                } else if (state.loaded) {
+                    Text(
+                        "Your lists", style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.padding(start = 4.dp, bottom = 12.dp).semantics { heading() },
+                    )
                     Column(Modifier.clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow)) {
                         state.lists.forEachIndexed { index, list ->
-                            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            if (index > 0) HorizontalDivider(Modifier.padding(start = 72.dp), color = MaterialTheme.colorScheme.outlineVariant)
                             ListRow(list, state.accountUserId) { onOpenList(list.id) }
                         }
                     }
@@ -94,7 +108,7 @@ fun HomeScreen(state: HomeState, onOpenList: (String) -> Unit, onOpenSettings: (
         ExtendedFloatingActionButton(
             onClick = { creating = true },
             icon = { Icon(AppIcons.Add, null) },
-            text = { Text("New list", fontWeight = FontWeight.Bold) },
+            text = { Text("New list", style = MaterialTheme.typography.labelLarge) },
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             shape = RoundedCornerShape(18.dp),
@@ -104,33 +118,59 @@ fun HomeScreen(state: HomeState, onOpenList: (String) -> Unit, onOpenSettings: (
                 .padding(20.dp)
                 .testTag("new_list"),
         )
+        SnackbarHost(
+            snackbar,
+            Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 88.dp, start = 8.dp, end = 8.dp),
+        )
     }
     if (creating) {
         CreateListDialog(onDismiss = { creating = false }, onCreate = { name -> creating = false; onCreateList(name) })
     }
 }
 
-/** Initial of the display name when signed in, else a person icon. */
+/** Initial of the display name when signed in, else a person icon; a red dot when sync needs the user. */
 @Composable
-private fun AvatarButton(displayName: String?, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .padding(4.dp)
-            .size(40.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primaryContainer)
-            .clickable(onClick = onClick)
-            .semantics { contentDescription = "Settings" }
-            .testTag("settings"),
-        contentAlignment = Alignment.Center,
+private fun AvatarButton(displayName: String?, attention: Boolean, onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.semantics { contentDescription = if (attention) "Settings, sync paused" else "Settings" }.testTag("settings"),
     ) {
-        val initial = displayName?.trim()?.firstOrNull()?.uppercase()
-        if (initial != null) {
-            Text(initial, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-        } else {
-            Icon(AppIcons.Person, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+        Box {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                val initial = displayName?.trim()?.firstOrNull()?.uppercase()
+                if (initial != null) {
+                    Text(initial, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                } else {
+                    Icon(AppIcons.Person, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+            }
+            if (attention) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 2.dp, y = (-2).dp)
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.error)
+                        .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                )
+            }
         }
     }
+}
+
+/** "Shared by Ana · 3 to buy · 1 checked"; a list of mine says only its counts. */
+private fun listRowDetail(list: ListSummary, shared: Boolean): String {
+    val parts = buildList {
+        if (shared) add("Shared by ${list.ownerName ?: "someone"}")
+        if (list.activeCount > 0) add("${list.activeCount} to buy")
+        if (list.completedCount > 0) add("${list.completedCount} checked")
+        if (list.activeCount == 0 && list.completedCount == 0) add("Empty")
+    }
+    return parts.joinToString(" · ")
 }
 
 @Composable
@@ -140,7 +180,7 @@ private fun ListRow(list: ListSummary, accountUserId: Long?, onClick: () -> Unit
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .defaultMinSize(minHeight = 80.dp)
+            .defaultMinSize(minHeight = 76.dp)
             .padding(horizontal = 16.dp, vertical = 12.dp)
             .testTag("list_row_${list.name}"),
         verticalAlignment = Alignment.CenterVertically,
@@ -148,13 +188,14 @@ private fun ListRow(list: ListSummary, accountUserId: Long?, onClick: () -> Unit
     ) {
         TonalIcon(if (shared) AppIcons.Group else AppIcons.ListIcon)
         Column(Modifier.weight(1f)) {
-            Text(list.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(list.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                "${if (shared) "Shared by ${list.ownerName ?: ""}" else "Private list"} · ${list.completedCount} checked",
-                fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                listRowDetail(list, shared),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("list_detail_${list.name}"),
             )
         }
-        CountBadge(list.activeCount)
+        Icon(AppIcons.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -167,13 +208,13 @@ private fun CreateListDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) 
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.exposeTestTags(),
-        title = { Text("Create a new list") },
+        title = { Text("New list") },
         text = {
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("List name") },
-                placeholder = { Text("Groceries") },
+                placeholder = { Text("Weekend shop") },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
@@ -181,10 +222,10 @@ private fun CreateListDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) 
                 modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("list_name"),
             )
         },
-        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("cancel")) { Text("Cancel", fontWeight = FontWeight.Bold) } },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("cancel")) { Text("Cancel") } },
         confirmButton = {
             Button(onClick = { onCreate(name) }, enabled = valid, modifier = Modifier.testTag("create_list")) {
-                Text("Create list", fontWeight = FontWeight.Bold)
+                Text("Create list")
             }
         },
     )

@@ -183,7 +183,13 @@ interface ShoppingDao {
     @Query("SELECT * FROM items WHERE dirty = 1 LIMIT :limit")
     suspend fun dirtyItems(limit: Int): List<ItemEntity>
 
-    @Query("SELECT (SELECT COUNT(*) FROM lists WHERE dirty = 1) + (SELECT COUNT(*) FROM items WHERE dirty = 1)")
+    /** Dirty lists and items, plus a waiting default-sharing edit (sign-out would lose it too). */
+    @Query(
+        """
+        SELECT (SELECT COUNT(*) FROM lists WHERE dirty = 1) + (SELECT COUNT(*) FROM items WHERE dirty = 1)
+             + (SELECT COUNT(*) FROM kv WHERE `key` = 'sharesDirty')
+        """,
+    )
     fun observeUnsyncedCount(): Flow<Int>
 
     @Query("DELETE FROM lists WHERE id = :id")

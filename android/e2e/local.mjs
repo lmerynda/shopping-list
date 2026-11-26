@@ -34,7 +34,8 @@ dropApiTunnel();
 installApp();
 adb('shell', 'pm', 'clear', pkg);
 launch();
-await waitFor('empty home', ns => texts(ns).includes('No lists yet') && textOf('subtitle', ns) === '0 items to buy');
+// Nothing to buy: no "0 items to buy" subtitle.
+await waitFor('empty home', ns => texts(ns).includes('No lists yet') && !control('subtitle', ns));
 shot('01-home-empty');
 
 step('create list "Weekend"; being the only list, it opens by itself');
@@ -44,8 +45,8 @@ assert.equal(control('create_list').enabled, false, 'Create list is disabled whi
 await typeText('list_name', 'Weekend');
 shot('02-create-dialog');
 tap('create_list');
-await waitFor('Weekend opened', ns => textOf('title', ns) === 'Weekend' && texts(ns).includes('All clear'));
-assert.equal(textOf('subtitle'), '0 items left');
+await waitFor('Weekend opened', ns => textOf('title', ns) === 'Weekend' && textOf('empty_title', ns) === 'Add your first item');
+assert.equal(textOf('subtitle'), 'Nothing left to buy');
 shot('03-list-empty');
 
 step('add Milk (button) and Bananas (keyboard action)');
@@ -70,10 +71,10 @@ tap('suggestion_Eggs');
 await waitForControl('item_Eggs');
 ns = await waitFor('composer cleared', n => textOf('add_item_field', n) === '');
 assert.equal(textOf('subtitle', ns), '3 items left');
-// Empty query: the names added so far rank first and the chip row is scrolled back to the start. The dictionary keeps
-// the last spelling typed, so "milk" (added second) is how Milk is suggested, as the server's history does.
-const chips = ns.filter(n => n.id.startsWith('suggestion_')).map(n => n.id);
-assert.deepEqual(chips.slice(0, 3).sort(), ['suggestion_Bananas', 'suggestion_Eggs', 'suggestion_milk']);
+// Empty query: names already on the list are not offered (tapping one would do nothing); the catalog fills in.
+const chips = ns.filter(n => n.id.startsWith('suggestion_')).map(n => n.id.toLowerCase());
+assert.ok(chips.length > 0, 'catalog suggestions remain');
+for (const name of ['milk', 'bananas', 'eggs']) assert.ok(!chips.includes(`suggestion_${name}`), `${name} is on the list, so not suggested`);
 // Category order: Bananas (produce) before Milk and Eggs (dairy, by creation time).
 const order = ns.filter(n => /^item_/.test(n.id)).map(n => n.id);
 assert.deepEqual(order, ['item_Bananas', 'item_Milk', 'item_Eggs']);
@@ -102,7 +103,7 @@ shot('07-list-final');
 
 step('home shows the counts');
 await goHome();
-ns = await waitFor('Weekend row', n => screenText(n).includes('Private list · 1 checked'));
+ns = await waitFor('Weekend row', n => textOf('list_detail_Weekend', n) === '2 to buy · 1 checked');
 assert.equal(textOf('subtitle', ns), '2 items to buy');
 shot('08-home');
 
@@ -135,23 +136,25 @@ shot('10b-dictionary-after-delete');
 await clearText('add_item_field');
 await goHome();
 
-step('settings: not signed in, sign-in placeholder, theme toggle');
+step('settings: not signed in, sign-in screen, theme choice');
 // Until a theme is chosen the app follows the device's dark mode (the phone runs dark, the emulator light).
 const systemDark = /Night mode: yes/.test(adb('shell', 'cmd', 'uimode', 'night'));
+const opposite = systemDark ? 'theme_light' : 'theme_dark';
+const isSelected = (id, ns) => !!(control(id, ns)?.selected || control(id, ns)?.checked);
 tap('settings');
-ns = await waitForControl('dark_theme');
+ns = await waitForControl('theme_system');
 assert.ok(texts(ns).includes('Not signed in'));
-assert.equal(control('dark_theme', ns).checked, systemDark, 'follows the device theme');
+assert.ok(isSelected('theme_system', ns), 'follows the system until a theme is chosen');
 tap('sign_in');
-await waitFor('sign-in placeholder', n => textOf('title', n) === 'Sign in');
+await waitFor('sign-in screen', n => textOf('title', n) === 'Sign in' && !!control('email', n));
 tap('back');
-await waitForControl('dark_theme');
-tap('dark_theme');
-await waitFor('theme flipped', n => control('dark_theme', n)?.checked === !systemDark);
-shot('11-settings-dark');
+await waitForControl('theme_system');
+tap(opposite);
+await waitFor('the other theme chosen', n => isSelected(opposite, n) && !isSelected('theme_system', n));
+shot('11-settings-theme');
 tap('back');
 await waitForControl('list_row_Weekend');
-shot('12-home-dark');
+shot('12-home-other-theme');
 
 step('force-stop and relaunch: everything is as left');
 adb('shell', 'am', 'force-stop', pkg);
@@ -169,8 +172,11 @@ assert.equal(count('list_row_Temp', ns), 0, 'deleted list stays gone');
 assert.equal(ns.filter(n => n.id.startsWith('list_row_')).length, 1);
 assert.equal(textOf('subtitle', ns), '2 items to buy');
 tap('settings');
-ns = await waitForControl('dark_theme');
-assert.equal(control('dark_theme', ns).checked, !systemDark, 'the chosen theme persisted');
+ns = await waitForControl('theme_system');
+assert.ok(isSelected(opposite, ns), 'the chosen theme persisted');
+shot('14a-settings-persisted');
+tap('theme_system'); // back to following the system, for the suites after this one
+await waitFor('system theme again', n => isSelected('theme_system', n));
 tap('back');
 await waitForControl('list_row_Weekend');
 shot('14-relaunch-home');

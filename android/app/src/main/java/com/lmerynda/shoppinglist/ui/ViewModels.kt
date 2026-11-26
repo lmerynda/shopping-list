@@ -9,21 +9,24 @@ import com.lmerynda.shoppinglist.db.ListSummary
 import com.lmerynda.shoppinglist.db.Repository
 import com.lmerynda.shoppinglist.db.isMine
 import com.lmerynda.shoppinglist.domain.Suggestion
+import com.lmerynda.shoppinglist.domain.normalizeItemName
 import com.lmerynda.shoppinglist.domain.rankSuggestions
 import com.lmerynda.shoppinglist.domain.sortCategories
 import com.lmerynda.shoppinglist.sync.HttpError
 import com.lmerynda.shoppinglist.sync.SyncApi
 import com.lmerynda.shoppinglist.sync.SyncEngine
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
-import java.io.IOException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
 
 sealed interface Screen {
     data object Home : Screen
@@ -32,9 +35,12 @@ sealed interface Screen {
     data object SignIn : Screen
 }
 
-/** State-based navigation (a back stack of [Screen]s) and the app-wide theme. */
+/** State-based navigation (a back stack of [Screen]s), the app-wide theme, and one-off messages for Home. */
 class AppViewModel(private val repository: Repository) : ViewModel() {
     val backStack = mutableStateListOf<Screen>(Screen.Home)
+
+    /** Shown once as a snackbar on Home, e.g. that a list open on screen was deleted by its owner. */
+    val message = MutableStateFlow<String?>(null)
 
     /** The PWA opens the only list by itself once per app start. */
     var autoOpenedOnlyList = false
@@ -52,7 +58,8 @@ class AppViewModel(private val repository: Repository) : ViewModel() {
         return true
     }
 
-    fun setDarkTheme(dark: Boolean) = viewModelScope.launch { repository.setTheme(if (dark) "dark" else "light") }
+    /** `light`, `dark`, or null to follow the system. */
+    fun setTheme(theme: String?) = viewModelScope.launch { repository.setTheme(theme) }
 
     /** Back to the lists, e.g. after signing in or out. */
     fun home() {
@@ -61,19 +68,29 @@ class AppViewModel(private val repository: Repository) : ViewModel() {
     }
 }
 
+private val NoSyncStatus = SyncStatus(signedIn = false, unsynced = 0, sessionLost = false)
+
+/** The sync line's state, shared by Home and the list screen. */
+fun syncStatus(repository: Repository): Flow<SyncStatus> =
+    combine(repository.accountUserId, repository.unsyncedCount, repository.sessionLost) { userId, unsynced, lost ->
+        SyncStatus(signedIn = userId != null, unsynced = unsynced, sessionLost = lost)
+    }
+
 data class HomeState(
     val loaded: Boolean = false,
     val lists: List<ListSummary> = emptyList(),
     val accountUserId: Long? = null,
     val displayName: String? = null,
+    val sync: SyncStatus = NoSyncStatus,
 ) {
     val itemsToBuy: Int get() = lists.sumOf { it.activeCount }
 }
 
 class HomeViewModel(private val repository: Repository) : ViewModel() {
-    val state: StateFlow<HomeState> = combine(repository.listSummaries, repository.accountUserId, repository.displayName) { lists, userId, name ->
-        HomeState(loaded = true, lists = lists, accountUserId = userId, displayName = name)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeState())
+    val state: StateFlow<HomeState> =
+        combine(repository.listSummaries, repository.accountUserId, repository.displayName, syncStatus(repository)) { lists, userId, name, sync ->
+            HomeState(loaded = true, lists = lists, accountUserId = userId, displayName = name, sync = sync)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeState())
 
     fun createList(name: String) = viewModelScope.launch { repository.createList(name) }
 }
@@ -88,6 +105,9 @@ sealed interface ListState {
         val completed: List<ItemEntity>,
     ) : ListState
 }
+
+/** A snackbar on the list screen; [undoItemId] is the item an Undo puts back. */
+data class ListMessage(val text: String, val undoItemId: String? = null)
 
 class ListViewModel(private val repository: Repository, private val listId: String) : ViewModel() {
     val query = MutableStateFlow("")
@@ -105,18 +125,38 @@ class ListViewModel(private val repository: Repository, private val listId: Stri
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ListState.Loading)
 
+    /**
+     * Names already active on this list are left out: tapping one would do nothing. A name that is on this list (checked)
+     * is offered in the list's own spelling, so the chip reads "Milk" next to the checked "Milk", not a typed "milk".
+     */
     val suggestions: StateFlow<List<Suggestion>> =
-        combine(query, repository.history, repository.dictionary) { q, rows, dictionary -> rankSuggestions(q, listId, rows, dictionary) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        combine(query, repository.history, repository.dictionary, repository.items(listId)) { q, rows, dictionary, items ->
+            val active = items.filter { it.status == ItemEntity.ACTIVE }.mapTo(HashSet()) { it.normalizedName }
+            val spelling = items.associate { it.normalizedName to it.name }
+            rankSuggestions(q, listId, rows, dictionary, exclude = active).map { it.copy(name = spelling[it.normalizedName] ?: it.name) }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** Adds the item and clears the composer, as the PWA does (a duplicate is silently ignored). */
+    val sync: StateFlow<SyncStatus> = syncStatus(repository).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NoSyncStatus)
+
+    val messages = MutableSharedFlow<ListMessage>(extraBufferCapacity = 4)
+
+    /** Adds the item and clears the composer, as the PWA does. A name already on the list says so instead of nothing. */
     fun add(name: String) {
         query.value = ""
-        viewModelScope.launch { repository.addItem(listId, name) }
+        val trimmed = name.trim()
+        val alreadyActive = (state.value as? ListState.Loaded)?.active?.any { it.normalizedName == normalizeItemName(trimmed) } == true
+        viewModelScope.launch {
+            repository.addItem(listId, trimmed) // a duplicate still counts as a use in the dictionary, as on the server
+            if (alreadyActive) messages.emit(ListMessage("$trimmed is already on this list"))
+        }
     }
 
-    fun markBought(itemId: String) = viewModelScope.launch { repository.markBought(itemId) }
+    fun markBought(item: ItemEntity) = viewModelScope.launch {
+        if (repository.markBought(item.id)) messages.emit(ListMessage("${item.name} checked off", undoItemId = item.id))
+    }
+
     fun reAdd(itemId: String) = viewModelScope.launch { repository.reAdd(itemId) }
+
     /** The list then reads as [ListState.Gone], which closes the screen. */
     fun delete() = viewModelScope.launch { repository.deleteList(listId) }
 }
@@ -158,17 +198,23 @@ data class SignInState(
     val devCode: String? = null,
     val busy: Boolean = false,
     val error: String? = null,
-    val signedIn: Boolean = false,
+    /** Bumped by each new code, so the code field starts empty for it. */
+    val codeRequest: Int = 0,
 ) {
     enum class Step { REQUEST, VERIFY }
 }
 
-/** Email-code sign-in, the PWA's flow: request a code, then verify it. Signing in turns on sync. */
-class SignInViewModel(private val api: SyncApi, private val sync: SyncEngine, repository: Repository) : ViewModel() {
+/**
+ * Email-code sign-in, the PWA's flow: request a code, then verify it. Signing in turns on sync.
+ * The view model outlives a visit to the screen, so [start] begins every visit afresh, and a success is handed to the
+ * caller once rather than kept as state: a kept "signed in" flag sent the next visit straight back home.
+ */
+class SignInViewModel(private val api: SyncApi, private val sync: SyncEngine, private val repository: Repository) : ViewModel() {
     val state = MutableStateFlow(SignInState())
 
-    init {
-        // After a lost session, offer the same account again.
+    /** A new visit: the request step, offering the last account's name and email again (after a lost session). */
+    fun start() {
+        state.value = SignInState()
         viewModelScope.launch {
             val email = repository.email.first()
             val name = repository.displayName.first()
@@ -178,19 +224,24 @@ class SignInViewModel(private val api: SyncApi, private val sync: SyncEngine, re
 
     fun requestCode(displayName: String, email: String) = run {
         val code = api.requestCode(email.trim(), displayName.trim())
-        state.value = state.value.copy(step = SignInState.Step.VERIFY, email = email.trim(), displayName = displayName.trim(), devCode = code)
+        state.value = state.value.copy(
+            step = SignInState.Step.VERIFY, email = email.trim(), displayName = displayName.trim(), devCode = code,
+            codeRequest = state.value.codeRequest + 1,
+        )
     }
 
-    fun verify(code: String) = run {
+    /** A new code to the same address. */
+    fun resendCode() = requestCode(state.value.displayName, state.value.email)
+
+    fun verify(code: String, onSignedIn: () -> Unit) = run(onSuccess = onSignedIn) {
         sync.signIn(api.verify(state.value.email, code.trim()))
-        state.value = state.value.copy(signedIn = true)
     }
 
     fun changeEmail() {
         state.value = state.value.copy(step = SignInState.Step.REQUEST, devCode = null, error = null)
     }
 
-    private fun run(block: suspend () -> Unit) {
+    private fun run(onSuccess: () -> Unit = {}, block: suspend () -> Unit) {
         if (state.value.busy) return
         state.value = state.value.copy(busy = true, error = null)
         viewModelScope.launch {
@@ -200,9 +251,10 @@ class SignInViewModel(private val api: SyncApi, private val sync: SyncEngine, re
             } catch (failure: HttpError) {
                 if (failure.message == "Invalid code") "That code didn't work. Check it and try again." else failure.message
             } catch (failure: IOException) {
-                "Can't reach the server. Your lists still work on this device."
+                "Can't reach the server. Your lists still work on this phone."
             }
             state.value = state.value.copy(busy = false, error = error)
+            if (error == null) onSuccess()
         }
     }
 }
