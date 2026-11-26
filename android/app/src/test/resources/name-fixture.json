@@ -1,0 +1,322 @@
+[
+  {
+    "name": "",
+    "normalized": "",
+    "category": "other"
+  },
+  {
+    "name": " ",
+    "normalized": "",
+    "category": "other"
+  },
+  {
+    "name": "   ",
+    "normalized": "",
+    "category": "other"
+  },
+  {
+    "name": "\t\n",
+    "normalized": "",
+    "category": "other"
+  },
+  {
+    "name": "Milk",
+    "normalized": "milk",
+    "category": "dairy"
+  },
+  {
+    "name": "  MILK  ",
+    "normalized": "milk",
+    "category": "dairy"
+  },
+  {
+    "name": "milk",
+    "normalized": "milk",
+    "category": "dairy"
+  },
+  {
+    "name": "Whole   milk",
+    "normalized": "whole milk",
+    "category": "dairy"
+  },
+  {
+    "name": "whole\tmilk\n2%",
+    "normalized": "whole milk 2%",
+    "category": "dairy"
+  },
+  {
+    "name": "Jabłka",
+    "normalized": "jabłka",
+    "category": "other"
+  },
+  {
+    "name": "Ąmilk",
+    "normalized": "ąmilk",
+    "category": "dairy"
+  },
+  {
+    "name": "ąmilk",
+    "normalized": "ąmilk",
+    "category": "dairy"
+  },
+  {
+    "name": "Mleko",
+    "normalized": "mleko",
+    "category": "other"
+  },
+  {
+    "name": "Żółć",
+    "normalized": "żółć",
+    "category": "other"
+  },
+  {
+    "name": "ŁOSOŚ",
+    "normalized": "łosoś",
+    "category": "other"
+  },
+  {
+    "name": "Crème fraîche",
+    "normalized": "crème fraîche",
+    "category": "other"
+  },
+  {
+    "name": "İstanbul tea",
+    "normalized": "i̇stanbul tea",
+    "category": "pantry"
+  },
+  {
+    "name": "ß",
+    "normalized": "ß",
+    "category": "other"
+  },
+  {
+    "name": "Straße",
+    "normalized": "straße",
+    "category": "other"
+  },
+  {
+    "name": "牛乳",
+    "normalized": "牛乳",
+    "category": "other"
+  },
+  {
+    "name": "Bananas",
+    "normalized": "bananas",
+    "category": "produce"
+  },
+  {
+    "name": "banana bread",
+    "normalized": "banana bread",
+    "category": "produce"
+  },
+  {
+    "name": "Bread crumbs",
+    "normalized": "bread crumbs",
+    "category": "pantry"
+  },
+  {
+    "name": "bread",
+    "normalized": "bread",
+    "category": "bakery"
+  },
+  {
+    "name": "Ice cream",
+    "normalized": "ice cream",
+    "category": "dairy"
+  },
+  {
+    "name": "ice-cream",
+    "normalized": "ice-cream",
+    "category": "dairy"
+  },
+  {
+    "name": "Frozen pizza",
+    "normalized": "frozen pizza",
+    "category": "frozen"
+  },
+  {
+    "name": "Pizza",
+    "normalized": "pizza",
+    "category": "frozen"
+  },
+  {
+    "name": "Toilet paper",
+    "normalized": "toilet paper",
+    "category": "household"
+  },
+  {
+    "name": "Trash bags",
+    "normalized": "trash bags",
+    "category": "other"
+  },
+  {
+    "name": "trash bag",
+    "normalized": "trash bag",
+    "category": "household"
+  },
+  {
+    "name": "Paper towels",
+    "normalized": "paper towels",
+    "category": "other"
+  },
+  {
+    "name": "Toothpaste",
+    "normalized": "toothpaste",
+    "category": "pharmacy"
+  },
+  {
+    "name": "Vitamin D",
+    "normalized": "vitamin d",
+    "category": "pharmacy"
+  },
+  {
+    "name": "Peanut butter",
+    "normalized": "peanut butter",
+    "category": "dairy"
+  },
+  {
+    "name": "Butterfly",
+    "normalized": "butterfly",
+    "category": "other"
+  },
+  {
+    "name": "Eggs",
+    "normalized": "eggs",
+    "category": "other"
+  },
+  {
+    "name": "egg",
+    "normalized": "egg",
+    "category": "dairy"
+  },
+  {
+    "name": "Teabags",
+    "normalized": "teabags",
+    "category": "other"
+  },
+  {
+    "name": "tea",
+    "normalized": "tea",
+    "category": "pantry"
+  },
+  {
+    "name": "Olive oil",
+    "normalized": "olive oil",
+    "category": "pantry"
+  },
+  {
+    "name": "Salmon fillet",
+    "normalized": "salmon fillet",
+    "category": "meat"
+  },
+  {
+    "name": "Chicken_breast",
+    "normalized": "chicken_breast",
+    "category": "other"
+  },
+  {
+    "name": "chicken2",
+    "normalized": "chicken2",
+    "category": "other"
+  },
+  {
+    "name": "Apple juice",
+    "normalized": "apple juice",
+    "category": "produce"
+  },
+  {
+    "name": "Grapes",
+    "normalized": "grapes",
+    "category": "other"
+  },
+  {
+    "name": "grape",
+    "normalized": "grape",
+    "category": "produce"
+  },
+  {
+    "name": "Potatoes",
+    "normalized": "potatoes",
+    "category": "other"
+  },
+  {
+    "name": "potato",
+    "normalized": "potato",
+    "category": "produce"
+  },
+  {
+    "name": "Detergent",
+    "normalized": "detergent",
+    "category": "household"
+  },
+  {
+    "name": "Medicine",
+    "normalized": "medicine",
+    "category": "pharmacy"
+  },
+  {
+    "name": "Bandages",
+    "normalized": "bandages",
+    "category": "other"
+  },
+  {
+    "name": "Croissant",
+    "normalized": "croissant",
+    "category": "bakery"
+  },
+  {
+    "name": "Muffin",
+    "normalized": "muffin",
+    "category": "bakery"
+  },
+  {
+    "name": "Bagel",
+    "normalized": "bagel",
+    "category": "bakery"
+  },
+  {
+    "name": "Bun",
+    "normalized": "bun",
+    "category": "bakery"
+  },
+  {
+    "name": "Rice",
+    "normalized": "rice",
+    "category": "pantry"
+  },
+  {
+    "name": "Coffee",
+    "normalized": "coffee",
+    "category": "pantry"
+  },
+  {
+    "name": "Garlic",
+    "normalized": "garlic",
+    "category": "other"
+  },
+  {
+    "name": "Spinach",
+    "normalized": "spinach",
+    "category": "other"
+  },
+  {
+    "name": " Milk ",
+    "normalized": "milk",
+    "category": "dairy"
+  },
+  {
+    "name": "milk and　eggs",
+    "normalized": "milk and eggs",
+    "category": "dairy"
+  },
+  {
+    "name": "﻿soap",
+    "normalized": "soap",
+    "category": "household"
+  },
+  {
+    "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "normalized": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "category": "other"
+  }
+]

@@ -1,0 +1,77 @@
+package com.lmerynda.shoppinglist.ui
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.unit.dp
+
+/** The PWA's 24px stroke icons (`Icon` in src/App.tsx), drawn the same way: 1.8 stroke, round caps and joins. */
+object AppIcons {
+    private fun circle(cx: Float, cy: Float, r: Float) = "M${cx - r},${cy}a$r,$r 0 1,0 ${2 * r},0a$r,$r 0 1,0 ${-2 * r},0"
+    private fun dot(cx: Float, cy: Float, r: Float) = Shape(circle(cx, cy, r), filled = true)
+    private fun rect(x: Float, y: Float, w: Float, h: Float, rx: Float) =
+        "M${x + rx},${y}h${w - 2 * rx}a$rx,$rx 0 0 1 $rx,$rx" + "v${h - 2 * rx}a$rx,$rx 0 0 1 ${-rx},$rx" +
+            "h${-(w - 2 * rx)}a$rx,$rx 0 0 1 ${-rx},${-rx}" + "v${-(h - 2 * rx)}a$rx,$rx 0 0 1 $rx,${-rx}z"
+
+    private class Shape(val d: String, val filled: Boolean = false)
+
+    private fun icon(name: String, vararg shapes: Any): ImageVector {
+        val builder = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+        for (shape in shapes) {
+            val s = if (shape is Shape) shape else Shape(shape as String)
+            builder.addPath(
+                pathData = addPathNodes(s.d),
+                fill = if (s.filled) SolidColor(Color.Black) else null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+        }
+        return builder.build()
+    }
+
+    val Add = icon("add", "M12 5v14M5 12h14")
+    val ArrowBack = icon("arrowBack", "m15 18-6-6 6-6")
+    val Send = icon("send", "m9 18 6-6-6-6")
+    val Check = icon("check", "m5 12 4 4L19 6")
+    val ChevronDown = icon("chevronDown", "m6 9 6 6 6-6")
+    val ChevronUp = icon("chevronUp", "m6 15 6-6 6 6")
+    val Delete = icon("delete", "M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13")
+    val Group = icon(
+        "group", circle(9f, 8f, 3f), circle(17f, 9f, 2.5f), "M3 20c0-4 2-6 6-6s6 2 6 6M15 15c3.5 0 5 1.7 5 5",
+    )
+    val ListIcon = icon(
+        "list", "M8 6h12M8 12h12M8 18h12", dot(4f, 6f, .7f), dot(4f, 12f, .7f), dot(4f, 18f, .7f),
+    )
+    val More = icon("more", dot(5f, 12f, 1f), dot(12f, 12f, 1f), dot(19f, 12f, 1f))
+    val Palette = icon(
+        "palette", "M12 3a9 9 0 0 0 0 18h1.5a2 2 0 0 0 0-4H12a2 2 0 0 1 0-4h4a5 5 0 0 0 5-5c0-3-4-5-9-5Z",
+        dot(7.5f, 9f, .8f), dot(10f, 6f, .8f), dot(14f, 6f, .8f),
+    )
+    val Person = icon("person", circle(12f, 8f, 4f), "M4 21c.8-5 3.5-7 8-7s7.2 2 8 7")
+    val Refresh = icon("refresh", "M20 7v5h-5", "M19 12a7 7 0 1 0-2 5")
+    val Settings = icon(
+        "settings", circle(12f, 12f, 3f), "M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2",
+    )
+    val Email = icon("email", rect(3f, 5f, 18f, 14f, 2f), "m3 7 9 6 9-6")
+
+    private val categories = mapOf(
+        "produce" to icon("produce", "M12 21c-5-3-7-8-5-13 5 0 9 3 10 8", "M12 21c0-7 3-12 8-15 1 7-2 12-8 15Z"),
+        "dairy" to icon("dairy", "m8 3 8 0 1 4 2 3v11H5V10l2-3 1-4Z", "M7 7h10M12 10v11"),
+        "meat" to icon("meat", "M6 18c-4-3-2-10 3-13 4-3 10 1 10 6 0 6-8 10-13 7Z", circle(13.5f, 10.5f, 2.5f)),
+        "pantry" to icon("pantry", "M6 7h12l-1 14H7L6 7ZM8 3h8l2 4H6l2-4Z", "M10 12h4"),
+        "frozen" to icon("frozen", "M12 2v20M4 6l16 12M20 6 4 18M9 4l3 3 3-3M3 10l4 1-1 4M18 9l-1 4 4 1M9 20l3-3 3 3"),
+        "bakery" to icon(
+            "bakery", "M6 20c-3-1-3-5 0-7-2-3 1-6 4-5 1-4 7-4 8 0 3 1 3 5 1 7 2 3-1 5-4 5H6Z", "m9 12 2-2M13 14l2-2M9 17l2-2",
+        ),
+        "household" to icon("household", "M8 7h8l2 14H6L8 7ZM10 7V4h4v3", "M9 12h6M10 16h4"),
+        "pharmacy" to icon("pharmacy", rect(4f, 7f, 16f, 13f, 2f), "M9 7V4h6v3M12 10v7M8.5 13.5h7"),
+    )
+
+    /** Category icon, or the list icon for "other" (as `categoryIcon` in the PWA). */
+    fun category(key: String): ImageVector = categories[key] ?: ListIcon
+}

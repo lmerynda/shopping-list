@@ -1,0 +1,126 @@
+package com.lmerynda.shoppinglist.db
+
+import androidx.room.withTransaction
+import com.lmerynda.shoppinglist.domain.HistoryRow
+import com.lmerynda.shoppinglist.domain.inferDefaultCategory
+import com.lmerynda.shoppinglist.domain.isoTimestamp
+import com.lmerynda.shoppinglist.domain.normalizeItemName
+import com.lmerynda.shoppinglist.domain.validItemName
+import com.lmerynda.shoppinglist.domain.validListName
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.time.Instant
+import java.util.UUID
+
+/** Told about every local edit. The sync engine replaces [NoSync]. */
+fun interface SyncTrigger {
+    fun localChange()
+}
+
+object NoSync : SyncTrigger {
+    override fun localChange() = Unit
+}
+
+/** A list is mine when it was made on this device without an account, or the account owns it. */
+fun isMine(ownerId: Long?, accountUserId: Long?): Boolean = ownerId == null || ownerId == accountUserId
+
+/**
+ * Every user action is one Room transaction that marks the row dirty and bumps its localRev, followed by a
+ * [SyncTrigger] poke. Nothing here touches the network.
+ */
+class Repository(
+    private val db: AppDatabase,
+    private val sync: SyncTrigger = NoSync,
+    private val now: () -> Instant = Instant::now,
+    private val newId: () -> String = { UUID.randomUUID().toString() },
+) {
+    private val dao = db.dao()
+
+    val listSummaries: Flow<List<ListSummary>> = dao.observeListSummaries()
+    val history: Flow<List<HistoryRow>> = dao.observeHistory().map { rows ->
+        rows.map { HistoryRow(it.listId, it.name, it.normalizedName, it.updatedAt) }
+    }
+    val accountUserId: Flow<Long?> = dao.observeKv(Kv.USER_ID).map { it?.toLongOrNull() }
+    val displayName: Flow<String?> = dao.observeKv(Kv.DISPLAY_NAME)
+    val email: Flow<String?> = dao.observeKv(Kv.EMAIL)
+    val theme: Flow<String?> = dao.observeKv(Kv.THEME)
+
+    fun list(id: String): Flow<ListEntity?> = dao.observeList(id)
+    fun items(listId: String): Flow<List<ItemEntity>> = dao.observeItems(listId)
+
+    /** Returns the new list's id, or null when the name is empty or too long. */
+    suspend fun createList(name: String): String? {
+        val trimmed = validListName(name) ?: return null
+        val id = newId()
+        db.withTransaction {
+            dao.insertList(ListEntity(id, trimmed, null, null, isoTimestamp(now()), deleted = false, dirty = true, localRev = 1))
+        }
+        sync.localChange()
+        return id
+    }
+
+    /** Tombstones the list (its items disappear with it). Returns false when the list isn't mine or is gone. */
+    suspend fun deleteList(id: String): Boolean {
+        val deleted = db.withTransaction {
+            val list = dao.list(id)
+            val userId = dao.kv(Kv.USER_ID)?.toLongOrNull()
+            if (list == null || list.deleted || !isMine(list.ownerId, userId)) return@withTransaction false
+            dao.upsertList(list.copy(deleted = true, dirty = true, localRev = list.localRev + 1))
+            true
+        }
+        if (deleted) sync.localChange()
+        return deleted
+    }
+
+    /**
+     * Adds an item unless an active item with the same normalized name is already on the list (the server's rule).
+     * Returns the new item's id, or null when nothing was added.
+     */
+    suspend fun addItem(listId: String, name: String): String? {
+        val trimmed = validItemName(name) ?: return null
+        val normalized = normalizeItemName(trimmed)
+        val id = db.withTransaction {
+            val list = dao.list(listId)
+            if (list == null || list.deleted || dao.activeCount(listId, normalized) > 0) return@withTransaction null
+            val timestamp = isoTimestamp(now())
+            val id = newId()
+            dao.insertItem(
+                ItemEntity(
+                    id = id, listId = listId, name = trimmed, normalizedName = normalized,
+                    categoryKey = inferDefaultCategory(trimmed), status = ItemEntity.ACTIVE,
+                    createdAt = timestamp, updatedAt = timestamp, completedAt = null,
+                    deleted = false, dirty = true, localRev = 1,
+                ),
+            )
+            id
+        }
+        if (id != null) sync.localChange()
+        return id
+    }
+
+    suspend fun markBought(itemId: String): Boolean = updateItem(itemId) { item, timestamp ->
+        item.copy(status = ItemEntity.COMPLETED, completedAt = item.completedAt ?: timestamp)
+    }
+
+    suspend fun reAdd(itemId: String): Boolean = updateItem(itemId) { item, _ ->
+        item.copy(status = ItemEntity.ACTIVE, completedAt = null)
+    }
+
+    private suspend fun updateItem(itemId: String, change: (ItemEntity, String) -> ItemEntity): Boolean {
+        val changed = db.withTransaction {
+            val item = dao.item(itemId)
+            val list = item?.let { dao.list(it.listId) }
+            if (item == null || item.deleted || list == null || list.deleted) return@withTransaction false
+            val timestamp = isoTimestamp(now())
+            dao.upsertItem(change(item, timestamp).copy(updatedAt = timestamp, dirty = true, localRev = item.localRev + 1))
+            true
+        }
+        if (changed) sync.localChange()
+        return changed
+    }
+
+    /** `light`, `dark`, or null to follow the system. */
+    suspend fun setTheme(theme: String?) {
+        if (theme == null) dao.deleteKv(Kv.THEME) else dao.putKv(KvEntity(Kv.THEME, theme))
+    }
+}

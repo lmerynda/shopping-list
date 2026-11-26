@@ -1,0 +1,164 @@
+// e2e step 1 (docs/native-app-plan.md): the app works with no server at all, and keeps everything across a restart.
+// Build first (bash android/gradle.sh assembleDebug), then:
+//   ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/local.mjs
+import assert from 'node:assert/strict';
+import {
+  adb, apk, control, controls, launch, nodes, pkg, screenText, shot, sleep, tap, typeText, waitFor, waitForControl, waitForGone,
+} from './device.mjs';
+
+const step = label => console.log(`- ${label}`);
+const texts = ns => ns.map(n => n.text).filter(Boolean);
+const count = (id, ns = nodes()) => controls(id, ns).length;
+const textOf = (id, ns = nodes()) => control(id, ns)?.text ?? '';
+
+async function addByTyping(name, submit = 'button') {
+  await typeText('add_item_field', name);
+  if (submit === 'button') tap('add_item_submit');
+  else adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER'); // the field's IME action (Done) adds too
+  await waitFor('composer to clear', ns => control('add_item_field', ns)?.text === '');
+}
+
+async function openList(name) {
+  await waitForControl(`list_row_${name}`);
+  tap(`list_row_${name}`);
+  await waitFor(`list ${name}`, ns => textOf('title', ns) === name && !!control('add_item_field', ns));
+}
+
+async function goHome() {
+  tap('back');
+  await waitFor('home', ns => textOf('title', ns) === 'Groceries');
+}
+
+step('fresh install, no server reachable');
+adb('reverse', '--remove-all');
+adb('install', '-r', apk.replaceAll('\\', '/'));
+adb('shell', 'pm', 'clear', pkg);
+launch();
+await waitFor('empty home', ns => texts(ns).includes('No lists yet') && textOf('subtitle', ns) === '0 items to buy');
+shot('01-home-empty');
+
+step('create list "Weekend"; being the only list, it opens by itself');
+tap('new_list');
+await waitForControl('list_name');
+assert.equal(control('create_list').enabled, false, 'Create list is disabled while the name is empty');
+await typeText('list_name', 'Weekend');
+shot('02-create-dialog');
+tap('create_list');
+await waitFor('Weekend opened', ns => textOf('title', ns) === 'Weekend' && texts(ns).includes('All clear'));
+assert.equal(textOf('subtitle'), '0 items left');
+shot('03-list-empty');
+
+step('add Milk (button) and Bananas (keyboard action)');
+await addByTyping('Milk');
+await waitForControl('item_Milk');
+await addByTyping('Bananas', 'enter');
+await waitForControl('item_Bananas');
+
+step('add "milk" again: still one Milk');
+await addByTyping('milk');
+await sleep(800);
+let ns = nodes();
+assert.equal(count('item_Milk', ns), 1, 'one Milk');
+assert.equal(count('item_milk', ns), 0, 'no lowercase duplicate');
+assert.equal(textOf('subtitle', ns), '2 items left');
+
+step('add an item through a suggestion chip');
+await typeText('add_item_field', 'Eg');
+await waitForControl('suggestion_Eggs');
+shot('04-suggestions');
+tap('suggestion_Eggs');
+await waitForControl('item_Eggs');
+ns = await waitFor('composer cleared', n => textOf('add_item_field', n) === '');
+assert.equal(textOf('subtitle', ns), '3 items left');
+// Empty query: the list's own items rank first and the chip row is scrolled back to the start.
+const chips = ns.filter(n => n.id.startsWith('suggestion_')).map(n => n.id);
+assert.deepEqual(chips.slice(0, 3).sort(), ['suggestion_Bananas', 'suggestion_Eggs', 'suggestion_Milk']);
+// Category order: Bananas (produce) before Milk and Eggs (dairy, by creation time).
+const order = ns.filter(n => /^item_/.test(n.id)).map(n => n.id);
+assert.deepEqual(order, ['item_Bananas', 'item_Milk', 'item_Eggs']);
+shot('05-items');
+
+step('mark Milk bought, open Checked, re-add it');
+tap('bought_Milk');
+await waitForGone('item_Milk');
+ns = await waitForControl('checked_toggle');
+assert.ok(screenText(ns).includes('Checked'), 'Checked section shown');
+assert.equal(count('checked_Milk', ns), 0, 'Checked is collapsed by default');
+tap('checked_toggle');
+await waitForControl('checked_Milk');
+shot('06-checked-open');
+tap('readd_Milk');
+await waitForControl('item_Milk');
+await waitForGone('checked_toggle');
+
+step('mark Bananas bought');
+tap('bought_Bananas');
+await waitForGone('item_Bananas');
+// Checked stays open once opened, also when it empties and comes back (the PWA's completedOpen does the same).
+ns = await waitForControl('checked_Bananas');
+assert.equal(textOf('subtitle', ns), '2 items left');
+shot('07-list-final');
+
+step('home shows the counts');
+await goHome();
+ns = await waitFor('Weekend row', n => screenText(n).includes('Private list · 1 checked'));
+assert.equal(textOf('subtitle', ns), '2 items to buy');
+shot('08-home');
+
+step('create a second list and delete it through the menu');
+tap('new_list');
+await waitForControl('list_name');
+await typeText('list_name', 'Temp');
+tap('create_list');
+await waitForControl('list_row_Temp'); // the only-list auto-open happens once per app start, so home stays
+await openList('Temp');
+tap('menu');
+await waitForControl('delete_list');
+shot('09-menu');
+tap('delete_list');
+ns = await waitForControl('confirm_delete');
+assert.ok(screenText(ns).includes('Delete “Temp”?'), 'confirm title');
+assert.ok(screenText(ns).includes('This list and every item in it will be permanently deleted.'));
+shot('10-confirm-delete');
+tap('confirm_delete');
+await waitFor('home without Temp', n => textOf('title', n) === 'Groceries' && !control('list_row_Temp', n) && !!control('list_row_Weekend', n));
+
+step('settings: not signed in, sign-in placeholder, dark theme');
+tap('settings');
+ns = await waitForControl('dark_theme');
+assert.ok(texts(ns).includes('Not signed in'));
+assert.equal(control('dark_theme', ns).checked, false);
+tap('sign_in');
+await waitFor('sign-in placeholder', n => textOf('title', n) === 'Sign in');
+tap('back');
+await waitForControl('dark_theme');
+tap('dark_theme');
+await waitFor('dark theme on', n => control('dark_theme', n)?.checked === true);
+shot('11-settings-dark');
+tap('back');
+await waitForControl('list_row_Weekend');
+shot('12-home-dark');
+
+step('force-stop and relaunch: everything is as left');
+adb('shell', 'am', 'force-stop', pkg);
+launch();
+ns = await waitFor('Weekend reopened by itself', n => textOf('title', n) === 'Weekend' && !!control('item_Milk', n));
+assert.deepEqual(ns.filter(n => /^item_/.test(n.id)).map(n => n.id), ['item_Milk', 'item_Eggs']);
+assert.equal(count('checked_Bananas', ns), 0, 'Checked starts collapsed');
+assert.equal(textOf('subtitle', ns), '2 items left');
+tap('checked_toggle');
+await waitForControl('checked_Bananas');
+shot('13-relaunch-list');
+await goHome();
+ns = nodes();
+assert.equal(count('list_row_Temp', ns), 0, 'deleted list stays gone');
+assert.equal(ns.filter(n => n.id.startsWith('list_row_')).length, 1);
+assert.equal(textOf('subtitle', ns), '2 items to buy');
+tap('settings');
+ns = await waitForControl('dark_theme');
+assert.equal(control('dark_theme', ns).checked, true, 'dark theme persisted');
+tap('back');
+await waitForControl('list_row_Weekend');
+shot('14-relaunch-home');
+
+console.log('local e2e passed');
