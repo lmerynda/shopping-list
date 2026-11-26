@@ -28,3 +28,38 @@ export const updateItemSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   status: z.enum(["active", "completed"]).optional(),
 });
+
+const isoTime = z.iso.datetime({ offset: true });
+
+export const syncPushSchema = z.object({
+  lists: z
+    .array(
+      z.object({
+        id: z.uuid(),
+        name: z.string().trim().min(1).max(80),
+        createdAt: isoTime,
+        deleted: z.boolean(),
+      }),
+    )
+    .max(500),
+  items: z
+    .array(
+      z.object({
+        id: z.uuid(),
+        listId: z.uuid(),
+        name: z.string().trim().min(1).max(120),
+        status: z.enum(["active", "completed"]),
+        createdAt: isoTime,
+        updatedAt: isoTime,
+        completedAt: isoTime.nullable(),
+      }),
+    )
+    .max(500),
+});
+
+export type SyncPush = z.infer<typeof syncPushSchema>;
+
+export const syncChangesQuerySchema = z.object({
+  since: z.coerce.number().int().min(0),
+  limit: z.coerce.number().int().min(1).max(500),
+});

@@ -9,6 +9,8 @@ import {
   createListSchema,
   requestCodeSchema,
   shareSettingsSchema,
+  syncChangesQuerySchema,
+  syncPushSchema,
   updateItemSchema,
   verifyCodeSchema,
 } from "./schema.js";
@@ -85,33 +87,45 @@ async function requireUser(req: express.Request, res: express.Response, next: ex
   next();
 }
 
-type Client = { ws: import("ws").WebSocket; userId: number; listId: string };
+// A client watches one list (`/ws?token=&listId=`, the PWA) or every list its account can see (`/ws?token=`, the app).
+type Client = { ws: import("ws").WebSocket; userId: number; listId: string | null };
 const clients = new Set<Client>();
 
-function broadcastList(listId: string) {
+async function broadcastList(listId: string) {
+  const members = new Set(await store.getListMemberIds(listId));
+  const message = JSON.stringify({ type: "list-updated", listId });
   for (const client of clients) {
-    if (client.listId === listId && client.ws.readyState === client.ws.OPEN) {
-      client.ws.send(JSON.stringify({ type: "list-updated", listId }));
+    const watching = client.listId === null ? members.has(client.userId) : client.listId === listId;
+    if (watching && client.ws.readyState === client.ws.OPEN) {
+      client.ws.send(message);
     }
+  }
+}
+
+function broadcastLists(listIds: string[]) {
+  for (const listId of listIds) {
+    void broadcastList(listId).catch((error) => console.error("broadcast failed", error));
   }
 }
 
 wss.on("connection", async (ws, req) => {
   const url = new URL(req.url ?? "", "http://localhost");
   const token = url.searchParams.get("token") ?? undefined;
-  const listId = url.searchParams.get("listId") ?? "";
+  const listId = url.searchParams.get("listId");
   const userId = await store.getUserIdFromToken(token);
 
-  if (!userId || !listId) {
+  if (!userId) {
     ws.close();
     return;
   }
 
-  try {
-    await store.ensureListAccess(userId, listId);
-  } catch {
-    ws.close();
-    return;
+  if (listId !== null) {
+    try {
+      await store.ensureListAccess(userId, listId);
+    } catch {
+      ws.close();
+      return;
+    }
   }
 
   const client = { ws, userId, listId };
@@ -232,6 +246,7 @@ app.post("/api/lists", requireUser, async (req, res) => {
   const userId = (req as express.Request & { userId: number }).userId;
   const id = await store.createList(userId, parsed.data.id, parsed.data.name);
   res.status(201).json({ id });
+  broadcastLists([id]);
 });
 
 app.get("/api/lists/:listId", requireUser, async (req, res) => {
@@ -247,8 +262,8 @@ app.delete("/api/lists/:listId", requireUser, async (req, res) => {
   const userId = (req as express.Request & { userId: number }).userId;
   try {
     await store.deleteList(userId, String(req.params.listId));
-    broadcastList(String(req.params.listId));
     res.status(204).end();
+    broadcastLists([String(req.params.listId)]);
   } catch {
     res.status(403).json({ error: "Forbidden" });
   }
@@ -273,8 +288,8 @@ app.post("/api/lists/:listId/items", requireUser, async (req, res) => {
   const listId = String(req.params.listId);
   try {
     const itemId = await store.addListItem(userId, listId, parsed.data.id, parsed.data.name);
-    broadcastList(listId);
     res.status(201).json({ id: itemId });
+    broadcastLists([listId]);
   } catch {
     res.status(403).json({ error: "Forbidden" });
   }
@@ -290,10 +305,32 @@ app.patch("/api/items/:itemId", requireUser, async (req, res) => {
   try {
     const listId = await store.updateItem(userId, String(req.params.itemId), parsed.data);
     res.status(204).end();
-    broadcastList(listId);
+    broadcastLists([listId]);
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : "Unable to update item" });
   }
+});
+
+app.post("/api/sync/push", requireUser, async (req, res) => {
+  const parsed = syncPushSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  const userId = (req as express.Request & { userId: number }).userId;
+  const { touchedListIds, ...answer } = await store.pushChanges(userId, parsed.data);
+  res.json(answer);
+  broadcastLists(touchedListIds);
+});
+
+app.get("/api/sync/changes", requireUser, async (req, res) => {
+  const parsed = syncChangesQuerySchema.safeParse(req.query);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  const userId = (req as express.Request & { userId: number }).userId;
+  res.json(await store.getChanges(userId, parsed.data.since, parsed.data.limit));
 });
 
 const store = new AppStore({ connectionString: config.databaseUrl });

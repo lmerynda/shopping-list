@@ -1,0 +1,273 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { randomUUID } from "node:crypto";
+import type pg from "pg";
+import { syncPushSchema, type SyncPush } from "../server/schema";
+import { AppStore, type SyncItem, type SyncList } from "../server/store";
+import { freshDatabase } from "./pg";
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+function push(partial: Partial<SyncPush>): SyncPush {
+  return syncPushSchema.parse({ lists: [], items: [], ...partial });
+}
+
+function item(listId: string, name: string, overrides: Partial<SyncPush["items"][number]> = {}) {
+  const at = minutesAgo(10);
+  return { id: randomUUID(), listId, name, status: "active" as const, createdAt: at, updatedAt: at, completedAt: null, ...overrides };
+}
+
+describe("sync", () => {
+  let pool: pg.Pool;
+  let store: AppStore;
+  let owner: number;
+  let wife: number;
+  let stranger: number;
+
+  beforeEach(async () => {
+    pool = await freshDatabase("sync_test");
+    store = new AppStore({ db: pool });
+    await store.initialize();
+    owner = (await store.devLogin("owner@example.com", "Owner")).session.user.id;
+    await store.updateDefaultShareEmails(owner, ["wife@example.com"]);
+    wife = (await store.devLogin("wife@example.com", "Wife")).session.user.id;
+    stranger = (await store.devLogin("stranger@example.com", "Stranger")).session.user.id;
+  });
+
+  afterEach(async () => {
+    await pool.end();
+  });
+
+  async function newList(name = "Weekend") {
+    const id = randomUUID();
+    await store.pushChanges(owner, push({ lists: [{ id, name, createdAt: minutesAgo(30), deleted: false }] }));
+    return id;
+  }
+
+  test("push creates lists and items with the client's ids, with default shares", async () => {
+    const listId = randomUUID();
+    const milk = item(listId, "Jabłka i mleko");
+    const answer = await store.pushChanges(
+      owner,
+      push({ lists: [{ id: listId, name: "Weekend", createdAt: minutesAgo(30), deleted: false }], items: [milk] }),
+    );
+
+    expect(answer.lists[0]).toMatchObject({ id: listId, name: "Weekend", ownerId: owner, ownerName: "Owner", deleted: false });
+    expect(answer.items[0]).toMatchObject({ id: milk.id, listId, name: "Jabłka i mleko", normalizedName: "jabłka i mleko", status: "active" });
+    expect(answer.touchedListIds).toEqual([listId]);
+    expect((await store.getListSummaries(wife)).map((list) => list.id)).toContain(listId);
+  });
+
+  test("an empty push is fine and changes nothing", async () => {
+    expect(await store.pushChanges(owner, push({}))).toEqual({ lists: [], items: [], touchedListIds: [] });
+  });
+
+  test("pushing the same changes twice is idempotent", async () => {
+    const listId = randomUUID();
+    const body = push({ lists: [{ id: listId, name: "Weekend", createdAt: minutesAgo(30), deleted: false }], items: [item(listId, "Milk")] });
+    const first = await store.pushChanges(owner, body);
+    const second = await store.pushChanges(owner, body);
+
+    expect(second.lists).toEqual(first.lists);
+    expect(second.items).toEqual(first.items);
+    expect(second.touchedListIds).toEqual([]);
+    expect((await store.getListState(owner, listId)).activeItems).toHaveLength(1);
+  });
+
+  test("last edit wins: an older offline edit does not undo a newer one", async () => {
+    const listId = await newList();
+    const milk = item(listId, "Milk", { createdAt: minutesAgo(60), updatedAt: minutesAgo(60) });
+    await store.pushChanges(owner, push({ items: [milk] }));
+
+    // The partner re-adds/edits online now (server time) ...
+    await store.updateItem(wife, milk.id, { status: "active", name: "Milk 2%" });
+    // ... and the shopper's check-off from 20 minutes ago arrives late.
+    const answer = await store.pushChanges(
+      owner,
+      push({ items: [{ ...milk, status: "completed", updatedAt: minutesAgo(20), completedAt: minutesAgo(20) }] }),
+    );
+
+    expect(answer.items[0]).toMatchObject({ status: "active", name: "Milk 2%" });
+    expect(answer.touchedListIds).toEqual([]);
+  });
+
+  test("last edit wins: a newer offline edit replaces an older one", async () => {
+    const listId = await newList();
+    const milk = item(listId, "Milk", { createdAt: minutesAgo(60), updatedAt: minutesAgo(60) });
+    await store.pushChanges(owner, push({ items: [milk] }));
+
+    const checkedAt = minutesAgo(5);
+    const answer = await store.pushChanges(owner, push({ items: [{ ...milk, status: "completed", updatedAt: checkedAt, completedAt: checkedAt }] }));
+
+    expect(answer.items[0]).toMatchObject({ status: "completed", updatedAt: checkedAt, completedAt: checkedAt });
+    expect(answer.touchedListIds).toEqual([listId]);
+  });
+
+  test("an edit time in the future is clamped to the server's now", async () => {
+    const listId = await newList();
+    const future = new Date(Date.now() + 365 * 24 * 3600_000).toISOString();
+    const milk = item(listId, "Milk", { updatedAt: future });
+    const answer = await store.pushChanges(owner, push({ items: [milk] }));
+
+    const stored = answer.items[0] as SyncItem;
+    expect(Date.parse(stored.updatedAt)).toBeLessThanOrEqual(Date.now());
+    // So a later real edit still wins.
+    await store.updateItem(wife, milk.id, { status: "completed" });
+    expect((await store.getListState(owner, listId)).completedItems.map((entry) => entry.id)).toEqual([milk.id]);
+  });
+
+  test("a second active item with the same name merges into the first as a tombstone", async () => {
+    const listId = await newList();
+    const first = item(listId, "Milk");
+    const second = item(listId, "  MILK ");
+    await store.pushChanges(owner, push({ items: [first] }));
+    const answer = await store.pushChanges(wife, push({ items: [second] }));
+
+    expect(answer.items[0]).toMatchObject({ id: second.id, deleted: true });
+    const state = await store.getListState(owner, listId);
+    expect(state.activeItems.map((entry) => entry.id)).toEqual([first.id]);
+  });
+
+  test("a completed item with the same name as an active one is kept", async () => {
+    const listId = await newList();
+    await store.pushChanges(owner, push({ items: [item(listId, "Milk")] }));
+    const done = item(listId, "milk", { status: "completed", completedAt: minutesAgo(10) });
+    const answer = await store.pushChanges(owner, push({ items: [done] }));
+    expect(answer.items[0]).toMatchObject({ deleted: false, status: "completed" });
+  });
+
+  test("items pushed into a deleted list come back gone", async () => {
+    const listId = await newList();
+    await store.deleteList(owner, listId);
+    const late = item(listId, "Chips");
+    const answer = await store.pushChanges(wife, push({ items: [late] }));
+    expect(answer.items).toEqual([{ id: late.id, gone: true }]);
+  });
+
+  test("a list the account can't see comes back gone, and its items too", async () => {
+    const listId = await newList();
+    const sneaky = item(listId, "Chips");
+    const answer = await store.pushChanges(
+      stranger,
+      push({ lists: [{ id: listId, name: "Mine now", createdAt: minutesAgo(1), deleted: true }], items: [sneaky] }),
+    );
+    expect(answer.lists).toEqual([{ id: listId, gone: true }]);
+    expect(answer.items).toEqual([{ id: sneaky.id, gone: true }]);
+    expect((await store.getListState(owner, listId)).list.name).toBe("Weekend");
+  });
+
+  test("a member's delete is refused and the answer restores the list", async () => {
+    const listId = await newList();
+    const answer = await store.pushChanges(wife, push({ lists: [{ id: listId, name: "Weekend", createdAt: minutesAgo(30), deleted: true }] }));
+    expect(answer.lists[0]).toMatchObject({ id: listId, deleted: false });
+  });
+
+  test("the owner's delete tombstones the list for every member's feed", async () => {
+    const listId = await newList();
+    await store.pushChanges(owner, push({ items: [item(listId, "Milk")] }));
+    const before = await store.getChanges(wife, 0, 500);
+
+    await store.pushChanges(owner, push({ lists: [{ id: listId, name: "Weekend", createdAt: minutesAgo(30), deleted: true }] }));
+    const after = await store.getChanges(wife, before.cursor, 500);
+
+    expect(after.lists).toEqual([expect.objectContaining({ id: listId, deleted: true })]);
+    expect(after.items).toEqual([]);
+  });
+
+  test("a list deleted before the server ever saw it is gone", async () => {
+    const listId = randomUUID();
+    const answer = await store.pushChanges(owner, push({ lists: [{ id: listId, name: "Oops", createdAt: minutesAgo(1), deleted: true }] }));
+    expect(answer.lists).toEqual([{ id: listId, gone: true }]);
+  });
+
+  test("the changes feed only shows lists the account can see", async () => {
+    const listId = await newList();
+    await store.pushChanges(owner, push({ items: [item(listId, "Milk")] }));
+
+    const strangerFeed = await store.getChanges(stranger, 0, 500);
+    expect(strangerFeed.lists.map((list) => list.id)).not.toContain(listId);
+    expect(strangerFeed.items).toEqual([]);
+
+    const wifeFeed = await store.getChanges(wife, 0, 500);
+    expect(wifeFeed.lists.map((list) => list.id)).toContain(listId);
+    expect(wifeFeed.items.map((entry) => entry.name)).toEqual(["Milk"]);
+  });
+
+  test("the changes feed pages in version order and the cursor resumes exactly", async () => {
+    const listId = await newList();
+    const names = Array.from({ length: 12 }, (_, index) => `Item ${index + 1}`);
+    for (const name of names) {
+      await store.pushChanges(owner, push({ items: [item(listId, name)] }));
+    }
+
+    const seen: Array<SyncList | SyncItem> = [];
+    let cursor = 0;
+    let pages = 0;
+    for (;;) {
+      const page = await store.getChanges(owner, cursor, 5);
+      pages += 1;
+      seen.push(...page.lists, ...page.items);
+      expect(page.lists.length + page.items.length).toBeLessThanOrEqual(5);
+      expect(page.cursor).toBeGreaterThanOrEqual(cursor);
+      cursor = page.cursor;
+      if (!page.hasMore) break;
+    }
+
+    const versions = seen.map((row) => row.version);
+    expect(new Set(versions).size).toBe(versions.length);
+    expect(seen.filter((row) => "listId" in row).map((row) => row.name).sort()).toEqual([...names].sort());
+    expect(pages).toBeGreaterThan(2);
+    // Beyond the end: nothing, and the cursor stays.
+    expect(await store.getChanges(owner, cursor, 5)).toEqual({ cursor, hasMore: false, lists: [], items: [] });
+    expect(await store.getChanges(owner, Number.MAX_SAFE_INTEGER, 5)).toMatchObject({ lists: [], items: [], hasMore: false });
+  });
+
+  test("concurrent pushes never let a reader skip a version", async () => {
+    const listId = await newList();
+    const start = (await store.getChanges(owner, 0, 500)).cursor;
+    const writers = Array.from({ length: 20 }, (_, index) => store.pushChanges(owner, push({ items: [item(listId, `Concurrent ${index}`)] })));
+    const reads: number[] = [];
+    let cursor = start;
+    const reader = (async () => {
+      for (let round = 0; round < 40; round++) {
+        const page = await store.getChanges(owner, cursor, 500);
+        reads.push(...page.items.map((entry) => entry.version));
+        cursor = page.cursor;
+      }
+    })();
+    await Promise.all([...writers, reader]);
+    const rest = await store.getChanges(owner, cursor, 500);
+    reads.push(...rest.items.map((entry) => entry.version));
+
+    expect(new Set(reads).size).toBe(20);
+  });
+
+  test("REST writes from the PWA show up in the changes feed too", async () => {
+    const listId = await newList();
+    const cursor = (await store.getChanges(owner, 0, 500)).cursor;
+    const itemId = await store.addListItem(wife, listId, randomUUID(), "Bread");
+    const page = await store.getChanges(owner, cursor, 500);
+    expect(page.items).toEqual([expect.objectContaining({ id: itemId, name: "Bread", status: "active" })]);
+  });
+
+  test("members of a list are its owner and the users it is shared with", async () => {
+    const listId = await newList();
+    expect((await store.getListMemberIds(listId)).sort()).toEqual([owner, wife].sort());
+  });
+
+  test("the push schema enforces the boundaries", () => {
+    const listId = randomUUID();
+    const ok = (body: unknown) => syncPushSchema.safeParse(body).success;
+    expect(ok({ lists: [], items: [] })).toBe(true);
+    expect(ok({ lists: [] })).toBe(false);
+    expect(ok({ lists: [], items: [item(listId, "x".repeat(120))] })).toBe(true);
+    expect(ok({ lists: [], items: [item(listId, "x".repeat(121))] })).toBe(false);
+    expect(ok({ lists: [], items: [item(listId, "   ")] })).toBe(false);
+    expect(ok({ lists: [], items: [{ ...item(listId, "Milk"), id: "42" }] })).toBe(false);
+    expect(ok({ lists: [], items: [{ ...item(listId, "Milk"), status: "deleted" }] })).toBe(false);
+    expect(ok({ lists: [], items: [{ ...item(listId, "Milk"), updatedAt: "yesterday" }] })).toBe(false);
+    expect(ok({ lists: [{ id: listId, name: "x".repeat(80), createdAt: minutesAgo(1), deleted: false }], items: [] })).toBe(true);
+    expect(ok({ lists: [{ id: listId, name: "x".repeat(81), createdAt: minutesAgo(1), deleted: false }], items: [] })).toBe(false);
+    expect(ok({ lists: [], items: Array.from({ length: 501 }, () => item(listId, "Milk")) })).toBe(false);
+  });
+});

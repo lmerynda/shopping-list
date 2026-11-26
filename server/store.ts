@@ -4,6 +4,7 @@ import { DEFAULT_CATEGORIES, inferDefaultCategory, normalizeItemName, sortCatego
 import { ITEM_CATALOG } from "../src/lib/itemCatalog.js";
 import type { ItemSuggestion, SessionPayload, ShoppingListState, ShoppingListSummary } from "../src/lib/types.js";
 import { runMigrations } from "./migrate.js";
+import type { SyncPush } from "./schema.js";
 
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -33,6 +34,103 @@ type HistoryRecord = {
   usecount: number | string;
   lastusedat: string;
 };
+
+export type SyncList = {
+  id: string;
+  name: string;
+  ownerId: number;
+  ownerName: string;
+  createdAt: string;
+  deleted: boolean;
+  version: number;
+};
+
+export type SyncItem = {
+  id: string;
+  listId: string;
+  name: string;
+  normalizedName: string;
+  categoryKey: string;
+  status: "active" | "completed";
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+  deleted: boolean;
+  version: number;
+};
+
+export type Gone = { id: string; gone: true };
+
+export type SyncPushResult = {
+  lists: Array<SyncList | Gone>;
+  items: Array<SyncItem | Gone>;
+  touchedListIds: string[];
+};
+
+export type SyncChanges = { cursor: number; hasMore: boolean; lists: SyncList[]; items: SyncItem[] };
+
+type SyncListRecord = {
+  id: string;
+  name: string;
+  ownerid: number;
+  ownername: string;
+  createdat: Date;
+  deletedat: Date | null;
+  version: string;
+};
+
+type SyncItemRecord = {
+  id: string;
+  listid: string;
+  name: string;
+  normalizedname: string;
+  categorykey: string;
+  status: "active" | "completed";
+  createdat: Date;
+  updatedat: Date;
+  completedat: Date | null;
+  deletedat: Date | null;
+  version: string;
+};
+
+const SYNC_LIST_SELECT = `
+  SELECT shopping_lists.id, shopping_lists.name, shopping_lists.owner_id AS ownerId, owner.display_name AS ownerName,
+         shopping_lists.created_at AS createdAt, shopping_lists.deleted_at AS deletedAt, shopping_lists.version
+  FROM shopping_lists JOIN users owner ON owner.id = shopping_lists.owner_id`;
+
+const SYNC_ITEM_SELECT = `
+  SELECT items.id, items.list_id AS listId, items.name, items.normalized_name AS normalizedName,
+         items.category_key AS categoryKey, items.status, items.created_at AS createdAt, items.updated_at AS updatedAt,
+         items.completed_at AS completedAt, items.deleted_at AS deletedAt, items.version
+  FROM items`;
+
+function mapSyncList(row: SyncListRecord): SyncList {
+  return {
+    id: row.id,
+    name: row.name,
+    ownerId: row.ownerid,
+    ownerName: row.ownername,
+    createdAt: row.createdat.toISOString(),
+    deleted: row.deletedat !== null,
+    version: Number(row.version),
+  };
+}
+
+function mapSyncItem(row: SyncItemRecord): SyncItem {
+  return {
+    id: row.id,
+    listId: row.listid,
+    name: row.name,
+    normalizedName: row.normalizedname,
+    categoryKey: row.categorykey,
+    status: row.status,
+    createdAt: row.createdat.toISOString(),
+    updatedAt: row.updatedat.toISOString(),
+    completedAt: row.completedat ? row.completedat.toISOString() : null,
+    deleted: row.deletedat !== null,
+    version: Number(row.version),
+  };
+}
 
 function hashToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
@@ -550,6 +648,157 @@ export class AppStore {
       completedCount: Number(row.completedcount),
       shared: row.shared,
     }));
+  }
+
+  /**
+   * Applies a device's pending changes (docs/native-app-plan.md, "Sync protocol") and answers with the server's
+   * current row for every pushed id, or `{ id, gone: true }` when the account can't see it.
+   */
+  async pushChanges(userId: number, push: SyncPush): Promise<SyncPushResult> {
+    return this.write(async (db) => {
+      const serverNow = new Date();
+      const clamp = (iso: string) => new Date(Math.min(Date.parse(iso), serverNow.getTime())).toISOString();
+      const email = await this.userEmail(db, userId);
+      const touched = new Set<string>();
+      const lists: SyncPushResult["lists"] = [];
+      const items: SyncPushResult["items"] = [];
+
+      for (const list of push.lists) {
+        let row = await this.syncListRow(db, list.id);
+        if (!row) {
+          if (list.deleted) {
+            lists.push({ id: list.id, gone: true });
+            continue;
+          }
+          await this.insertList(db, userId, list.id, list.name, clamp(list.createdAt));
+          touched.add(list.id);
+          row = (await this.syncListRow(db, list.id))!;
+        } else if (!(await this.canSeeList(db, row, userId, email))) {
+          lists.push({ id: list.id, gone: true });
+          continue;
+        } else if (list.deleted && !row.deleted && row.ownerId === userId) {
+          await db.query("UPDATE shopping_lists SET deleted_at = $2 WHERE id = $1", [list.id, serverNow.toISOString()]);
+          await db.query("DELETE FROM items WHERE list_id = $1", [list.id]);
+          await db.query("DELETE FROM list_item_history WHERE list_id = $1", [list.id]);
+          touched.add(list.id);
+          row = (await this.syncListRow(db, list.id))!;
+        }
+        lists.push(row);
+      }
+
+      for (const item of push.items) {
+        const list = await this.syncListRow(db, item.listId);
+        if (!list || list.deleted || !(await this.canSeeList(db, list, userId, email))) {
+          items.push({ id: item.id, gone: true });
+          continue;
+        }
+        const existing = await this.syncItemRow(db, item.id);
+        if (existing && existing.listId !== item.listId) {
+          items.push({ id: item.id, gone: true });
+          continue;
+        }
+        const name = item.name.trim();
+        const normalized = normalizeItemName(name);
+        const updatedAt = clamp(item.updatedAt);
+        const completedAt = item.status === "completed" ? clamp(item.completedAt ?? item.updatedAt) : null;
+
+        if (!existing) {
+          const duplicate =
+            item.status === "active"
+              ? await db.query(
+                  "SELECT 1 FROM items WHERE list_id = $1 AND normalized_name = $2 AND status = 'active' AND deleted_at IS NULL",
+                  [item.listId, normalized],
+                )
+              : { rowCount: 0 };
+          // A second active item with the same name merges into the first: it is stored as a tombstone.
+          const deletedAt = duplicate.rowCount ? serverNow.toISOString() : null;
+          await db.query(
+            `
+              INSERT INTO items (id, list_id, name, normalized_name, category_key, status, created_at, updated_at, completed_at, deleted_at)
+              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            `,
+            [item.id, item.listId, name, normalized, this.resolveCategory(name), item.status, clamp(item.createdAt), updatedAt, completedAt, deletedAt],
+          );
+          await this.recordItemHistory(db, userId, item.listId, name, updatedAt);
+          touched.add(item.listId);
+        } else if (!existing.deleted && Date.parse(updatedAt) > Date.parse(existing.updatedAt)) {
+          // Last edit wins, by edit time.
+          await db.query(
+            `
+              UPDATE items
+              SET name = $2, normalized_name = $3, category_key = $4, status = $5, updated_at = $6, completed_at = $7
+              WHERE id = $1
+            `,
+            [item.id, name, normalized, this.resolveCategory(name), item.status, updatedAt, completedAt],
+          );
+          touched.add(item.listId);
+        }
+        items.push((await this.syncItemRow(db, item.id))!);
+      }
+
+      return { lists, items, touchedListIds: [...touched] };
+    });
+  }
+
+  /** Lists and items the account can see whose version is above `since`, oldest first. */
+  async getChanges(userId: number, since: number, limit: number): Promise<SyncChanges> {
+    const email = await this.userEmail(this.db, userId);
+    const access = `(shopping_lists.owner_id = $1
+      OR EXISTS (SELECT 1 FROM list_shares WHERE list_shares.list_id = shopping_lists.id AND list_shares.email = $2))`;
+    const listRows = await this.db.query<SyncListRecord>(
+      `${SYNC_LIST_SELECT} WHERE shopping_lists.version > $3 AND ${access} ORDER BY shopping_lists.version LIMIT $4`,
+      [userId, email, since, limit + 1],
+    );
+    const itemRows = await this.db.query<SyncItemRecord>(
+      `${SYNC_ITEM_SELECT} JOIN shopping_lists ON shopping_lists.id = items.list_id
+       WHERE items.version > $3 AND ${access} ORDER BY items.version LIMIT $4`,
+      [userId, email, since, limit + 1],
+    );
+    const merged = [
+      ...listRows.rows.map((row) => ({ kind: "list" as const, row: mapSyncList(row) })),
+      ...itemRows.rows.map((row) => ({ kind: "item" as const, row: mapSyncItem(row) })),
+    ].sort((left, right) => left.row.version - right.row.version);
+    const page = merged.slice(0, limit);
+    return {
+      cursor: page.length ? page[page.length - 1].row.version : since,
+      hasMore: merged.length > limit,
+      lists: page.filter((entry) => entry.kind === "list").map((entry) => entry.row as SyncList),
+      items: page.filter((entry) => entry.kind === "item").map((entry) => entry.row as SyncItem),
+    };
+  }
+
+  /** The owner and every member of a list (tombstoned lists included), for live-update fan-out. */
+  async getListMemberIds(listId: string): Promise<number[]> {
+    const result = await this.db.query<{ id: number }>(
+      `
+        SELECT shopping_lists.owner_id AS id FROM shopping_lists WHERE shopping_lists.id = $1
+        UNION
+        SELECT users.id FROM list_shares JOIN users ON users.email = list_shares.email WHERE list_shares.list_id = $1
+      `,
+      [listId],
+    );
+    return result.rows.map((row) => row.id);
+  }
+
+  private async userEmail(db: Queryable, userId: number) {
+    const result = await db.query<{ email: string }>("SELECT email FROM users WHERE id = $1", [userId]);
+    return result.rows[0]?.email ?? "";
+  }
+
+  private async canSeeList(db: Queryable, list: SyncList, userId: number, email: string) {
+    if (list.ownerId === userId) return true;
+    const share = await db.query("SELECT 1 FROM list_shares WHERE list_id = $1 AND email = $2", [list.id, email]);
+    return (share.rowCount ?? 0) > 0;
+  }
+
+  private async syncListRow(db: Queryable, listId: string): Promise<SyncList | null> {
+    const result = await db.query<SyncListRecord>(`${SYNC_LIST_SELECT} WHERE shopping_lists.id = $1`, [listId]);
+    return result.rows[0] ? mapSyncList(result.rows[0]) : null;
+  }
+
+  private async syncItemRow(db: Queryable, itemId: string): Promise<SyncItem | null> {
+    const result = await db.query<SyncItemRecord>(`${SYNC_ITEM_SELECT} WHERE items.id = $1`, [itemId]);
+    return result.rows[0] ? mapSyncItem(result.rows[0]) : null;
   }
 
   async getListState(userId: number, listId: string): Promise<ShoppingListState> {
