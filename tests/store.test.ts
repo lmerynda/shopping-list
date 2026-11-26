@@ -94,6 +94,21 @@ describe("AppStore", () => {
     expect(await store.getListSummaries(session!.session.user.id)).toHaveLength(0);
   });
 
+  test("survives Postgres dropping its idle connections and keeps working", async () => {
+    const owned = new AppStore({ connectionString: "postgresql://shopping:shopping@127.0.0.1:54329/store_test" });
+    try {
+      const session = await owned.devLogin("owner@example.com", "Owner");
+      // Kill every other connection to this database, like a Postgres restart does to idle clients.
+      await pool.query(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'store_test' AND pid <> pg_backend_pid()",
+      );
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(await owned.getUserIdFromToken(session.token)).toBe(session.session.user.id);
+    } finally {
+      await owned.close();
+    }
+  });
+
   test("deleting a list leaves a tombstone and refuses further writes to it", async () => {
     const session = await store.devLogin("owner@example.com", "Owner");
     const userId = session.session.user.id;

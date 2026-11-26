@@ -132,6 +132,16 @@ function mapSyncItem(row: SyncItemRecord): SyncItem {
   };
 }
 
+/**
+ * An idle pooled connection that Postgres drops (restart, failover) makes the pool emit "error"; unhandled, that
+ * kills the process. The pool replaces the connection on the next query, so logging is enough.
+ */
+export function watchIdleClientErrors(pool: pg.Pool) {
+  pool.on("error", (error) => {
+    console.error("idle Postgres connection lost; the pool will reconnect", error.message);
+  });
+}
+
 function hashToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }
@@ -179,6 +189,7 @@ export class AppStore {
     }
     this.db = new pg.Pool({ connectionString: options.connectionString });
     this.ownsDb = true;
+    watchIdleClientErrors(this.db);
   }
 
   private async write<T>(work: (db: Queryable) => Promise<T>): Promise<T> {
