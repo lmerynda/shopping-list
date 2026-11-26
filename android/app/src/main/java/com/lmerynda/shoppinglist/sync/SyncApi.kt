@@ -1,0 +1,165 @@
+package com.lmerynda.shoppinglist.sync
+
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** A list as the server knows it (docs/native-app-plan.md, "Sync protocol"). */
+data class RemoteList(
+    val id: String,
+    val name: String,
+    val ownerId: Long,
+    val ownerName: String,
+    val createdAt: String,
+    val deleted: Boolean,
+)
+
+data class RemoteItem(
+    val id: String,
+    val listId: String,
+    val name: String,
+    val normalizedName: String,
+    val categoryKey: String,
+    val status: String,
+    val createdAt: String,
+    val updatedAt: String,
+    val completedAt: String?,
+    val deleted: Boolean,
+)
+
+/** One row of a push answer: the server's current row, or gone (it doesn't exist or the account can't see it). */
+sealed interface Answer<out T> {
+    val id: String
+    data class Row<T>(override val id: String, val row: T) : Answer<T>
+    data class Gone(override val id: String) : Answer<Nothing>
+}
+
+data class PushList(val id: String, val name: String, val createdAt: String, val deleted: Boolean)
+data class PushItem(
+    val id: String,
+    val listId: String,
+    val name: String,
+    val status: String,
+    val createdAt: String,
+    val updatedAt: String,
+    val completedAt: String?,
+)
+
+data class PushAnswer(val lists: List<Answer<RemoteList>>, val items: List<Answer<RemoteItem>>)
+data class Changes(val cursor: Long, val hasMore: Boolean, val lists: List<RemoteList>, val items: List<RemoteItem>)
+data class Account(val userId: Long, val email: String, val displayName: String, val defaultShareEmails: List<String>)
+data class SignedIn(val token: String, val account: Account)
+
+class HttpError(val status: Int, message: String) : IOException(message)
+
+/** The backend's REST API. Every call blocks; run it off the main thread. */
+class SyncApi(private val baseUrl: String, val http: OkHttpClient = defaultClient()) {
+
+    fun requestCode(email: String, displayName: String): String? {
+        val body = JSONObject().put("email", email).put("displayName", displayName)
+        val answer = call("POST", "/api/auth/request-code", null, body)
+        return answer.optString("devCode").takeIf { it.isNotEmpty() }
+    }
+
+    fun verify(email: String, code: String): SignedIn {
+        val answer = call("POST", "/api/auth/verify", null, JSONObject().put("email", email).put("code", code))
+        return SignedIn(answer.getString("token"), parseAccount(answer.getJSONObject("session")))
+    }
+
+    fun session(token: String): Account = parseAccount(call("GET", "/api/session", token, null))
+
+    fun putShareSettings(token: String, emails: List<String>): List<String> {
+        val answer = call("PUT", "/api/share-settings", token, JSONObject().put("emails", JSONArray(emails)))
+        return answer.getJSONArray("emails").strings()
+    }
+
+    fun push(token: String, lists: List<PushList>, items: List<PushItem>): PushAnswer {
+        val body = JSONObject()
+            .put("lists", JSONArray(lists.map { JSONObject().put("id", it.id).put("name", it.name).put("createdAt", it.createdAt).put("deleted", it.deleted) }))
+            .put("items", JSONArray(items.map {
+                JSONObject().put("id", it.id).put("listId", it.listId).put("name", it.name).put("status", it.status)
+                    .put("createdAt", it.createdAt).put("updatedAt", it.updatedAt).put("completedAt", it.completedAt ?: JSONObject.NULL)
+            }))
+        return parsePushAnswer(call("POST", "/api/sync/push", token, body))
+    }
+
+    fun changes(token: String, since: Long, limit: Int = 500): Changes =
+        parseChanges(call("GET", "/api/sync/changes?since=$since&limit=$limit", token, null))
+
+    fun webSocketUrl(token: String) = baseUrl.replaceFirst("http", "ws") + "/ws?token=" + token
+
+    private fun call(method: String, path: String, token: String?, body: JSONObject?): JSONObject {
+        val request = Request.Builder().url(baseUrl + path).apply {
+            token?.let { header("Authorization", "Bearer $it") }
+            method(method, body?.toString()?.toRequestBody(JSON))
+        }.build()
+        http.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val message = runCatching { JSONObject(text).opt("error")?.toString() }.getOrNull() ?: "Request failed"
+                throw HttpError(response.code, message)
+            }
+            return if (text.isEmpty()) JSONObject() else JSONObject(text)
+        }
+    }
+
+    companion object {
+        private val JSON = "application/json".toMediaType()
+
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .pingInterval(25, TimeUnit.SECONDS)
+            .build()
+
+        fun parseAccount(session: JSONObject): Account {
+            val user = session.getJSONObject("user")
+            return Account(user.getLong("id"), user.getString("email"), user.getString("displayName"), session.getJSONArray("defaultShareEmails").strings())
+        }
+
+        fun parseList(json: JSONObject) = RemoteList(
+            id = json.getString("id"),
+            name = json.getString("name"),
+            ownerId = json.getLong("ownerId"),
+            ownerName = json.getString("ownerName"),
+            createdAt = json.getString("createdAt"),
+            deleted = json.getBoolean("deleted"),
+        )
+
+        fun parseItem(json: JSONObject) = RemoteItem(
+            id = json.getString("id"),
+            listId = json.getString("listId"),
+            name = json.getString("name"),
+            normalizedName = json.getString("normalizedName"),
+            categoryKey = json.getString("categoryKey"),
+            status = json.getString("status"),
+            createdAt = json.getString("createdAt"),
+            updatedAt = json.getString("updatedAt"),
+            completedAt = if (json.isNull("completedAt")) null else json.getString("completedAt"),
+            deleted = json.getBoolean("deleted"),
+        )
+
+        fun parsePushAnswer(json: JSONObject) = PushAnswer(
+            lists = json.getJSONArray("lists").objects().map { answer(it, ::parseList) },
+            items = json.getJSONArray("items").objects().map { answer(it, ::parseItem) },
+        )
+
+        fun parseChanges(json: JSONObject) = Changes(
+            cursor = json.getLong("cursor"),
+            hasMore = json.getBoolean("hasMore"),
+            lists = json.getJSONArray("lists").objects().map(::parseList),
+            items = json.getJSONArray("items").objects().map(::parseItem),
+        )
+
+        private fun <T> answer(json: JSONObject, parse: (JSONObject) -> T): Answer<T> =
+            if (json.optBoolean("gone")) Answer.Gone(json.getString("id")) else Answer.Row(json.getString("id"), parse(json))
+
+        private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
+        private fun JSONArray.strings() = (0 until length()).map { getString(it) }
+    }
+}

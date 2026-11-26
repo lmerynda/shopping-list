@@ -37,6 +37,7 @@ object AppIcons {
     val Add = icon("add", "M12 5v14M5 12h14")
     val ArrowBack = icon("arrowBack", "m15 18-6-6 6-6")
     val Send = icon("send", "m9 18 6-6-6-6")
+    val Close = icon("close", "M6 6l12 12M18 6 6 18")
     val Check = icon("check", "m5 12 4 4L19 6")
     val ChevronDown = icon("chevronDown", "m6 9 6 6 6-6")
     val ChevronUp = icon("chevronUp", "m6 15 6-6 6 6")

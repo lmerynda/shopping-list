@@ -11,6 +11,13 @@ import com.lmerynda.shoppinglist.db.isMine
 import com.lmerynda.shoppinglist.domain.Suggestion
 import com.lmerynda.shoppinglist.domain.rankSuggestions
 import com.lmerynda.shoppinglist.domain.sortCategories
+import com.lmerynda.shoppinglist.sync.HttpError
+import com.lmerynda.shoppinglist.sync.SyncApi
+import com.lmerynda.shoppinglist.sync.SyncEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +53,12 @@ class AppViewModel(private val repository: Repository) : ViewModel() {
     }
 
     fun setDarkTheme(dark: Boolean) = viewModelScope.launch { repository.setTheme(if (dark) "dark" else "light") }
+
+    /** Back to the lists, e.g. after signing in or out. */
+    fun home() {
+        backStack.clear()
+        backStack.add(Screen.Home)
+    }
 }
 
 data class HomeState(
@@ -107,10 +120,88 @@ class ListViewModel(private val repository: Repository, private val listId: Stri
     fun delete() = viewModelScope.launch { repository.deleteList(listId) }
 }
 
-data class SettingsState(val accountUserId: Long? = null, val displayName: String? = null, val email: String? = null)
+data class SettingsState(
+    val accountUserId: Long? = null,
+    val displayName: String? = null,
+    val email: String? = null,
+    val sessionLost: Boolean = false,
+    val shareEmails: List<String> = emptyList(),
+    val unsyncedCount: Int = 0,
+)
 
-class SettingsViewModel(repository: Repository) : ViewModel() {
-    val state: StateFlow<SettingsState> = combine(repository.accountUserId, repository.displayName, repository.email) { id, name, email ->
-        SettingsState(id, name, email)
+class SettingsViewModel(private val repository: Repository, private val sync: SyncEngine) : ViewModel() {
+    private val account = combine(repository.accountUserId, repository.displayName, repository.email, repository.sessionLost) { id, name, email, lost ->
+        SettingsState(id, name, email, lost)
+    }
+
+    val state: StateFlow<SettingsState> = combine(account, repository.shareEmails, repository.unsyncedCount) { state, emails, unsynced ->
+        state.copy(shareEmails = emails, unsyncedCount = unsynced)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsState())
+
+    fun setShareEmails(emails: List<String>) {
+        viewModelScope.launch { repository.setShareEmails(emails) }
+    }
+
+    fun signOut(then: () -> Unit) {
+        viewModelScope.launch {
+            sync.signOut()
+            then()
+        }
+    }
+}
+
+data class SignInState(
+    val step: Step = Step.REQUEST,
+    val email: String = "",
+    val displayName: String = "",
+    val devCode: String? = null,
+    val busy: Boolean = false,
+    val error: String? = null,
+    val signedIn: Boolean = false,
+) {
+    enum class Step { REQUEST, VERIFY }
+}
+
+/** Email-code sign-in, the PWA's flow: request a code, then verify it. Signing in turns on sync. */
+class SignInViewModel(private val api: SyncApi, private val sync: SyncEngine, repository: Repository) : ViewModel() {
+    val state = MutableStateFlow(SignInState())
+
+    init {
+        // After a lost session, offer the same account again.
+        viewModelScope.launch {
+            val email = repository.email.first()
+            val name = repository.displayName.first()
+            state.value = state.value.copy(email = email.orEmpty(), displayName = name.orEmpty())
+        }
+    }
+
+    fun requestCode(displayName: String, email: String) = run {
+        val code = api.requestCode(email.trim(), displayName.trim())
+        state.value = state.value.copy(step = SignInState.Step.VERIFY, email = email.trim(), displayName = displayName.trim(), devCode = code)
+    }
+
+    fun verify(code: String) = run {
+        sync.signIn(api.verify(state.value.email, code.trim()))
+        state.value = state.value.copy(signedIn = true)
+    }
+
+    fun changeEmail() {
+        state.value = state.value.copy(step = SignInState.Step.REQUEST, devCode = null, error = null)
+    }
+
+    private fun run(block: suspend () -> Unit) {
+        if (state.value.busy) return
+        state.value = state.value.copy(busy = true, error = null)
+        viewModelScope.launch {
+            val error = try {
+                withContext(Dispatchers.IO) { block() }
+                null
+            } catch (failure: HttpError) {
+                if (failure.message == "Invalid code") "That code didn't work. Check it and try again." else failure.message
+            } catch (failure: IOException) {
+                "Can't reach the server. Your lists still work on this device."
+            }
+            state.value = state.value.copy(busy = false, error = error)
+        }
+    }
 }

@@ -19,7 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lmerynda.shoppinglist.db.AppDatabase
-import com.lmerynda.shoppinglist.db.NoSync
+import com.lmerynda.shoppinglist.sync.SyncApi
+import com.lmerynda.shoppinglist.sync.SyncEngine
 import com.lmerynda.shoppinglist.db.Repository
 import com.lmerynda.shoppinglist.ui.AppViewModel
 import com.lmerynda.shoppinglist.ui.GroceriesTheme
@@ -31,19 +32,41 @@ import com.lmerynda.shoppinglist.ui.Screen
 import com.lmerynda.shoppinglist.ui.SettingsScreen
 import com.lmerynda.shoppinglist.ui.SettingsViewModel
 import com.lmerynda.shoppinglist.ui.SignInScreen
+import com.lmerynda.shoppinglist.ui.SignInViewModel
 import com.lmerynda.shoppinglist.ui.exposeTestTags
 
-/** Holds the one database and repository for the process. */
+/** Holds the one database, sync engine and repository for the process. */
 class ShoppingApp : Application() {
     val database: AppDatabase by lazy { AppDatabase.open(this) }
-    val repository: Repository by lazy { Repository(database, NoSync) }
+    val api: SyncApi by lazy { SyncApi(BuildConfig.API_URL) }
+    val sync: SyncEngine by lazy { SyncEngine(this, database, api) }
+    val repository: Repository by lazy { Repository(database, sync) }
+
+    override fun onCreate() {
+        super.onCreate()
+        sync.watchNetwork()
+    }
 }
 
 class MainActivity : ComponentActivity() {
+    private val app get() = application as ShoppingApp
+
+    override fun onStart() {
+        super.onStart()
+        app.sync.onForeground()
+    }
+
+    override fun onStop() {
+        app.sync.onBackground()
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val repository = (application as ShoppingApp).repository
+        val repository = app.repository
+        val sync = app.sync
+        val api = app.api
         setContent {
             val app: AppViewModel = viewModel { AppViewModel(repository) }
             val theme by app.theme.collectAsStateWithLifecycle()
@@ -58,7 +81,7 @@ class MainActivity : ComponentActivity() {
             }
             GroceriesTheme(dark) {
                 Surface(Modifier.fillMaxSize().exposeTestTags(), color = MaterialTheme.colorScheme.surface) {
-                    AppContent(app, repository, dark)
+                    AppContent(app, repository, sync, api, dark)
                 }
             }
         }
@@ -66,7 +89,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AppContent(app: AppViewModel, repository: Repository, dark: Boolean) {
+private fun AppContent(app: AppViewModel, repository: Repository, sync: SyncEngine, api: SyncApi, dark: Boolean) {
     BackHandler(enabled = app.backStack.size > 1) { app.back() }
     when (val screen = app.backStack.last()) {
         Screen.Home -> {
@@ -105,17 +128,30 @@ private fun AppContent(app: AppViewModel, repository: Repository, dark: Boolean)
             )
         }
         Screen.Settings -> {
-            val vm: SettingsViewModel = viewModel { SettingsViewModel(repository) }
+            val vm: SettingsViewModel = viewModel { SettingsViewModel(repository, sync) }
             val state by vm.state.collectAsStateWithLifecycle()
             SettingsScreen(
                 state = state,
                 dark = dark,
                 onDarkChange = { app.setDarkTheme(it) },
                 onSignIn = { app.open(Screen.SignIn) },
+                onShareEmailsChange = vm::setShareEmails,
+                onSignOut = { vm.signOut { app.home() } },
                 onBack = { app.back() },
             )
         }
-        Screen.SignIn -> SignInScreen(onBack = { app.back() })
+        Screen.SignIn -> {
+            val vm: SignInViewModel = viewModel { SignInViewModel(api, sync, repository) }
+            val state by vm.state.collectAsStateWithLifecycle()
+            SignInScreen(
+                state = state,
+                onRequestCode = vm::requestCode,
+                onVerify = vm::verify,
+                onChangeEmail = vm::changeEmail,
+                onDone = { app.home() },
+                onBack = { app.back() },
+            )
+        }
     }
 }
 

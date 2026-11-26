@@ -57,6 +57,14 @@ object Kv {
     const val USER_ID = "userId"
     const val DISPLAY_NAME = "displayName"
     const val EMAIL = "email"
+    const val TOKEN = "token"
+    /** The last change version pulled from the server. */
+    const val CURSOR = "cursor"
+    /** Default sharing emails, a JSON array; `SHARES_DIRTY` = "1" while an offline edit waits to be sent. */
+    const val SHARE_EMAILS = "shareEmails"
+    const val SHARES_DIRTY = "sharesDirty"
+    /** "1" when the server refused the token: data stays, sync waits for the same account to sign in again. */
+    const val SESSION_LOST = "sessionLost"
 }
 
 data class ListSummary(
@@ -140,6 +148,35 @@ interface ShoppingDao {
 
     @Query("DELETE FROM kv WHERE `key` = :key")
     suspend fun deleteKv(key: String)
+
+    // Sync
+
+    @Query("SELECT * FROM lists WHERE dirty = 1 LIMIT :limit")
+    suspend fun dirtyLists(limit: Int): List<ListEntity>
+
+    @Query("SELECT * FROM items WHERE dirty = 1 LIMIT :limit")
+    suspend fun dirtyItems(limit: Int): List<ItemEntity>
+
+    @Query("SELECT (SELECT COUNT(*) FROM lists WHERE dirty = 1) + (SELECT COUNT(*) FROM items WHERE dirty = 1)")
+    fun observeUnsyncedCount(): Flow<Int>
+
+    @Query("DELETE FROM lists WHERE id = :id")
+    suspend fun deleteListRow(id: String)
+
+    @Query("DELETE FROM items WHERE listId = :listId")
+    suspend fun deleteItemsOfList(listId: String)
+
+    @Query("DELETE FROM items WHERE id = :id")
+    suspend fun deleteItemRow(id: String)
+
+    @Query("DELETE FROM lists")
+    suspend fun deleteAllLists()
+
+    @Query("DELETE FROM items")
+    suspend fun deleteAllItems()
+
+    @Query("DELETE FROM kv WHERE `key` <> :keep")
+    suspend fun deleteKvExcept(keep: String)
 }
 
 @Database(entities = [ListEntity::class, ItemEntity::class, KvEntity::class], version = 1, exportSchema = true)

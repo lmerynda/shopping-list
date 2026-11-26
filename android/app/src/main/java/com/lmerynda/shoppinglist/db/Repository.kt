@@ -7,7 +7,10 @@ import com.lmerynda.shoppinglist.domain.isoTimestamp
 import com.lmerynda.shoppinglist.domain.normalizeItemName
 import com.lmerynda.shoppinglist.domain.validItemName
 import com.lmerynda.shoppinglist.domain.validListName
+import com.lmerynda.shoppinglist.sync.SyncEngine
+import com.lmerynda.shoppinglist.sync.normalizeShareEmails
 import kotlinx.coroutines.flow.Flow
+import org.json.JSONArray
 import kotlinx.coroutines.flow.map
 import java.time.Instant
 import java.util.UUID
@@ -44,6 +47,18 @@ class Repository(
     val displayName: Flow<String?> = dao.observeKv(Kv.DISPLAY_NAME)
     val email: Flow<String?> = dao.observeKv(Kv.EMAIL)
     val theme: Flow<String?> = dao.observeKv(Kv.THEME)
+    val sessionLost: Flow<Boolean> = dao.observeKv(Kv.SESSION_LOST).map { it != null }
+    val shareEmails: Flow<List<String>> = dao.observeKv(Kv.SHARE_EMAILS).map { SyncEngine.parseEmails(it.orEmpty()) }
+    val unsyncedCount: Flow<Int> = dao.observeUnsyncedCount()
+
+    /** Default sharing for new lists; kept locally and sent before the next push (works offline). */
+    suspend fun setShareEmails(emails: List<String>) {
+        db.withTransaction {
+            dao.putKv(KvEntity(Kv.SHARE_EMAILS, JSONArray(normalizeShareEmails(emails)).toString()))
+            dao.putKv(KvEntity(Kv.SHARES_DIRTY, "1"))
+        }
+        sync.localChange()
+    }
 
     fun list(id: String): Flow<ListEntity?> = dao.observeList(id)
     fun items(listId: String): Flow<List<ItemEntity>> = dao.observeItems(listId)

@@ -71,7 +71,7 @@ Rows with `version > since` in lists the account owns or is shared on, oldest fi
 
 - **No account:** everything is local; lists show as "Private list" owned by "You".
 - **First sign-in:** every local list and item is pushed and becomes the account's. The server also creates its usual "Groceries" list for a brand new account.
-- **Session lost (401):** local data stays and keeps working; a banner asks to sign in again. Signing in as the same account resumes; a different account first clears the old account's data.
+- **Session lost (401):** local data stays and keeps working; Settings says so and offers "Sign in again" with the email prefilled. Signing in as the same account resumes; a different account first clears the old account's data.
 - **Sign out:** clears the device. If changes haven't synced yet, the confirmation says how many would be lost.
 
 ## Backend changes
