@@ -6,6 +6,8 @@ const OUTPUTS = [
   ["public/icons/icon-512.png", 512, false],
   ["public/icons/icon-maskable-512.png", 512, true],
   ["public/icons/apple-touch-icon.png", 180, false],
+  // The native app's adaptive icon foreground (108 dp at xxxhdpi), on the same green as its background layer.
+  ["android/app/src/main/res/drawable-nodpi/ic_launcher_foreground.png", 432, true],
 ];
 
 const COLORS = {

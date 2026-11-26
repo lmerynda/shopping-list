@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The PWA's icon (scripts/generate-icons.mjs draws both). Launchers show only the middle of the 108 dp foreground and
+     zoom it, so the full-bleed maskable artwork is inset to sit like the PWA icon; the inset shows the same green. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground>
+        <inset android:drawable="@drawable/ic_launcher_foreground" android:inset="16%" />
+    </foreground>
+</adaptive-icon>
