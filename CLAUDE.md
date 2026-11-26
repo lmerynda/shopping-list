@@ -7,6 +7,7 @@ Shared shopping lists: live sync between members, hidden completed items with qu
 - **Web app (PWA):** React 19 + Vite in `src/` (one screen tree in `src/App.tsx`), service worker and manifest in `public/`.
 - **Backend:** Express 5 + `ws` + Postgres in `server/` (`index.ts` routes, `store.ts` queries, SQL migrations in `server/migrations/`). Deployed on Railway (`railway.json`); the frontend deploys separately (`VITE_API_URL`).
 - **API:** REST under `/api` with a bearer session token (`/api/auth/request-code`, `/api/auth/verify`, `/api/lists`, `/api/lists/:id/items`, `/api/items/:id`, `/api/share-settings`, `/api/session`), the app's sync API (`POST /api/sync/push`, `GET /api/sync/changes?since=&limit=`; protocol in `docs/native-app-plan.md`), and live updates on `/ws?token=&listId=` (one list, the PWA) or `/ws?token=` (every list of the account, the app). List and item ids are client-generated UUIDs. `/api/test/*` routes exist for tests only. `node scripts/sync-smoke.mjs` exercises sync against a running local server.
+- **Native Android app:** `android/` (Kotlin + Compose, Room, offline-first sync). Build, emulator and e2e commands are in `android/README.md`.
 - **Tests:** `npm run test:unit` (vitest; store tests on a fresh database in the local Docker Postgres) and `npm run test:e2e` (Playwright against a local stack and a disposable Postgres container).
 
 Run locally: `npm install`, `npm run db:up`, `npm run migrate`, `npm run dev`. Web on `127.0.0.1:4173`, API on `127.0.0.1:4000`, Postgres on `127.0.0.1:54329` (Docker).
@@ -25,7 +26,8 @@ Prior art on this machine: the Commander Android app, `C:\Projects\ninjatrader-r
 
 - JDK 21: `JAVA_HOME='C:\Program Files\Zulu\zulu-21'`.
 - Android SDK: `F:\Android\Sdk`. Set `ANDROID_HOME='F:\Android\Sdk'` explicitly; this PC's default `ANDROID_HOME` points elsewhere. `local.properties` holds `sdk.dir=F:/Android/Sdk` and stays git-ignored.
-- AVDs live in `F:\Android\avd` (`ANDROID_AVD_HOME`). Start headless: `F:\Android\Sdk\emulator\emulator.exe -avd <name> -no-window -no-audio -no-boot-anim -no-snapshot-save`. Boots in about 25 s as `emulator-5554`.
+- AVDs live in `F:\Android\avd` (`ANDROID_AVD_HOME`). This project's AVD is `shoplist`. Run it on port 5580 with its own adb server on port 5039: `ANDROID_ADB_SERVER_PORT=5039 F:\Android\Sdk\emulator\emulator.exe -avd shoplist -port 5580 -no-window -no-audio -no-boot-anim -no-snapshot-save`. It boots as `emulator-5580`. Don't use the `commander` AVD; another project's session runs it, and a second copy refuses to start ("Running multiple emulators with the same AVD"). The default adb server (5037) is shared with other sessions and has hung before.
+- Build with `bash android/gradle.sh …`, which keeps Gradle caches on F:.
 - C: is nearly full. Keep SDKs, AVDs, Gradle caches and build output on F:.
 - Git Bash: set `MSYS_NO_PATHCONV=1` before `adb shell` commands with `/sdcard` paths.
 

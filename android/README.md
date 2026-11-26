@@ -1,0 +1,48 @@
+# Groceries: native Android app
+
+Kotlin + Jetpack Compose client for the shopping-list backend, with the PWA's feature set. It is offline-first: Room on the device is the source of truth, and the app works fully without an account or a connection. Signing in turns on sync and sharing. Design, sync protocol and conflict rule: [docs/native-app-plan.md](../docs/native-app-plan.md).
+
+## Layout
+
+- `db/`: Room entities (`lists`, `items`, `kv`) and the `Repository`. Every user action is one transaction that marks the row dirty.
+- `domain/`: category inference, sorting and suggestion ranking, ported from `src/lib/` and checked against `app/src/test/resources/name-fixture.json`. Regenerate the fixture with `npx tsx android/tools/gen-name-fixture.mjs` after changing `src/lib/categories.ts`.
+- `sync/`: `SyncApi` (REST over OkHttp), `SyncMerge` (pure merge decisions), `SyncEngine` (push, pull, account-wide WebSocket, network callback, WorkManager job, sign-in and sign-out).
+- `ui/`: Home, List, Settings and Sign-in screens, plus the PWA palette in light and dark.
+
+## Build
+
+```bash
+bash android/gradle.sh assembleDebug testDebugUnitTest
+```
+
+`gradle.sh` pins JDK 21, the SDK at `F:\Android\Sdk` and `GRADLE_USER_HOME=F:\Android\gradle-home`, so nothing lands on C:. The APK is at `app/build/outputs/apk/debug/app-debug.apk`. Debug builds talk to `http://127.0.0.1:4000`, the local stack, through `adb reverse tcp:4000 tcp:4000`. No build points at Railway. A release build needs a production `API_URL` in `app/build.gradle.kts` first.
+
+## Emulator
+
+This project has its own AVD, `shoplist` (Pixel 7, Android 36). It runs on port 5580 and is served by its own adb server on port 5039, so it doesn't collide with the `commander` AVD or with other sessions on the default adb server:
+
+```bash
+export ANDROID_AVD_HOME='F:\Android\avd' ANDROID_ADB_SERVER_PORT=5039
+F:/Android/Sdk/emulator/emulator.exe -avd shoplist -port 5580 -no-window -no-audio -no-boot-anim -no-snapshot-save
+```
+
+The emulator registers with every adb server on the PC. Another project's harness that picks "the only emulator" can still grab `emulator-5580` when its own emulator is down. This happened once on 2026-11-25, when Commander's e2e drove it.
+
+## Test
+
+- JVM unit tests: `bash android/gradle.sh testDebugUnitTest`. They cover categories, suggestions, validation, sync JSON parsing and merge decisions.
+- Device guard: `node --test android/e2e/device.test.mjs`. A physical phone is refused unless `ON_PHONE=1`.
+- Local-only e2e, with no server: `ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/local.mjs`
+- Sync e2e: start the local stack first (`npm run db:up`, then `npm run dev:server`), then run `ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/sync.mjs`. It checks:
+  - local lists upload at sign-in, through the real email-code flow;
+  - default sharing set on the device works;
+  - a partner's API edit shows up live (about 2 s, including uiautomator polling);
+  - offline edits survive a force-stop and sync later;
+  - last edit wins;
+  - an owner's delete reaches the partner;
+  - a lost session keeps local data and resyncs after signing in again;
+  - sign-out clears the device.
+
+Screenshots go to `android/e2e/results/`, which git ignores.
+
+Verified on 2026-11-25 on `emulator-5580`: both e2e suites pass, along with 44 JVM tests. It has not been tried on the user's phone yet.
