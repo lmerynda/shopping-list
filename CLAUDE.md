@@ -13,7 +13,9 @@ Run locally: `npm install`, `npm run db:up`, `npm run migrate`, `npm run dev`. W
 
 ## Goal: a native app
 
-Build a native mobile client that talks to the existing backend's API and WebSocket contract. Change the backend only where a native feature needs it, and keep the PWA working until the user says otherwise.
+Build a native Android app (Kotlin + Jetpack Compose, like Commander) with the PWA's entire feature set and no extras (no widget, share target or notifications). iPhone users keep the PWA. Keep the PWA working until the user says otherwise.
+
+The app is offline-first: a local database on the device is the source of truth for the UI, and it works fully with local-only storage when the sync service (the existing backend's REST API and `/ws`) can't be reached. Edits made offline survive restarts and sync when the connection returns. Change the backend only where sync needs it.
 
 Prior art on this machine: the Commander Android app, `C:\Projects\ninjatrader-remote\android-app` (Kotlin + Jetpack Compose, OkHttp WebSocket, foreground service, widget, adb/uiautomator e2e in `e2e/`). Its `README.md` and `../docs/native-app-options.md` record the stack choice and the build/test loop. Reuse its Gradle setup and e2e harness patterns rather than starting from scratch.
 
@@ -29,4 +31,4 @@ Prior art on this machine: the Commander Android app, `C:\Projects\ninjatrader-r
 
 - **Emulator before phone.** Every feature and every debugging run goes to the emulator first. The user's phone is a final check only after the emulator passes, and only when the user isn't using it (check `dumpsys window` → `mCurrentFocus`). The e2e device helper must refuse a physical device unless `ON_PHONE=1`, as Commander's `e2e/device.mjs` does.
 - **Done means seen working:** build, install on the emulator, drive the app, screenshot it. Keep screenshots and APKs out of git.
-- The Railway backend and production database are live. Don't run migrations, deploys or test-reset routes against them; use the local Docker stack.
+- **Development always runs against the local stack** (local API, local Docker Postgres), for the web app, the native app and every test. Never point dev builds or tests at Railway, and don't ask which to use. The Railway backend and production database are live: no migrations, deploys or test-reset routes against them.
