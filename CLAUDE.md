@@ -11,6 +11,8 @@ Shared shopping lists: live sync between members, hidden completed items with qu
 
 Run locally: `npm install`, `npm run db:up`, `npm run migrate`, `npm run dev`. Web on `127.0.0.1:4173`, API on `127.0.0.1:4000`, Postgres on `127.0.0.1:54329` (Docker).
 
+Playwright's Chromium lives on F:: set `PLAYWRIGHT_BROWSERS_PATH='F:\playwright-browsers'` before `npm run test:e2e` (install once with `npx playwright install chromium`). `test:e2e` ends with `docker compose down -v`, which wipes the local dev database too.
+
 ## Goal: a native app
 
 Build a native Android app (Kotlin + Jetpack Compose, like Commander) with the PWA's entire feature set and no extras (no widget, share target or notifications). iPhone users keep the PWA. Keep the PWA working until the user says otherwise.

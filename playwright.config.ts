@@ -8,7 +8,13 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: "NODE_ENV=test PORT=4000 DATABASE_URL=postgresql://shopping:shopping@127.0.0.1:54329/shopping_list npm run dev:server",
+      // Env goes through `env`, not a `VAR=x cmd` prefix: npm and Playwright run commands with cmd.exe on Windows.
+      command: "npm run dev:server",
+      env: {
+        NODE_ENV: "test",
+        PORT: "4000",
+        DATABASE_URL: "postgresql://shopping:shopping@127.0.0.1:54329/shopping_list",
+      },
       port: 4000,
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,
