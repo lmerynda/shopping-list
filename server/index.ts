@@ -75,8 +75,8 @@ function getToken(req: express.Request) {
   return header.slice("Bearer ".length);
 }
 
-function requireUser(req: express.Request, res: express.Response, next: express.NextFunction) {
-  const userId = store.getUserIdFromToken(getToken(req));
+async function requireUser(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const userId = await store.getUserIdFromToken(getToken(req));
   if (!userId) {
     res.status(401).json({ error: "Unauthorized" });
     return;
@@ -100,7 +100,7 @@ wss.on("connection", async (ws, req) => {
   const url = new URL(req.url ?? "", "http://localhost");
   const token = url.searchParams.get("token") ?? undefined;
   const listId = url.searchParams.get("listId") ?? "";
-  const userId = store.getUserIdFromToken(token);
+  const userId = await store.getUserIdFromToken(token);
 
   if (!userId || !listId) {
     ws.close();

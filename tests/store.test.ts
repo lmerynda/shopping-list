@@ -40,21 +40,32 @@ describe("AppStore", () => {
     const code = await store.requestMagicCode("owner@example.com", "Owner");
     const session = await store.verifyMagicCode("owner@example.com", code);
     const token = session!.token;
-    const storedSession = store.sessions.get(token)!;
-    storedSession.expiresAt = Date.now() + 1000;
+    await pool.query("UPDATE sessions SET expires_at = now() + interval '1 second'");
 
-    expect(store.getUserIdFromToken(token)).toBe(session!.session.user.id);
-    expect(store.sessions.get(token)!.expiresAt).toBeGreaterThan(Date.now() + SESSION_TTL_MS - 1000);
+    expect(await store.getUserIdFromToken(token)).toBe(session!.session.user.id);
+    const row = await pool.query<{ expires_at: Date }>("SELECT expires_at FROM sessions");
+    expect(row.rows[0].expires_at.getTime()).toBeGreaterThan(Date.now() + SESSION_TTL_MS - 60_000);
   });
 
   test("rejects and removes expired sessions", async () => {
     const code = await store.requestMagicCode("owner@example.com", "Owner");
     const session = await store.verifyMagicCode("owner@example.com", code);
-    const token = session!.token;
-    store.sessions.get(token)!.expiresAt = Date.now() - 1;
+    await pool.query("UPDATE sessions SET expires_at = now() - interval '1 second'");
 
-    expect(store.getUserIdFromToken(token)).toBeNull();
-    expect(store.sessions.has(token)).toBe(false);
+    expect(await store.getUserIdFromToken(session!.token)).toBeNull();
+    expect((await pool.query("SELECT 1 FROM sessions")).rowCount).toBe(0);
+  });
+
+  test("sessions survive a server restart and store only a hash of the token", async () => {
+    const session = await store.devLogin("owner@example.com", "Owner");
+    const restarted = new AppStore({ db: pool });
+
+    expect(await restarted.getUserIdFromToken(session.token)).toBe(session.session.user.id);
+    const row = await pool.query<{ token_hash: string }>("SELECT token_hash FROM sessions");
+    expect(row.rows[0].token_hash).not.toContain(session.token);
+    expect(await restarted.getUserIdFromToken(session.token + "x")).toBeNull();
+    expect(await restarted.getUserIdFromToken("")).toBeNull();
+    expect(await restarted.getUserIdFromToken(undefined)).toBeNull();
   });
 
   test("adds items to a specific list", async () => {

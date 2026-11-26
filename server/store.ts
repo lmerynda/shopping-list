@@ -1,15 +1,9 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import pg from "pg";
 import { DEFAULT_CATEGORIES, inferDefaultCategory, normalizeItemName, sortCategories } from "../src/lib/categories.js";
 import { ITEM_CATALOG } from "../src/lib/itemCatalog.js";
 import type { ItemSuggestion, SessionPayload, ShoppingListState, ShoppingListSummary } from "../src/lib/types.js";
 import { runMigrations } from "./migrate.js";
-
-type Session = {
-  token: string;
-  userId: number;
-  expiresAt: number;
-};
 
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -39,6 +33,10 @@ type HistoryRecord = {
   usecount: number | string;
   lastusedat: string;
 };
+
+function hashToken(token: string) {
+  return createHash("sha256").update(token).digest("hex");
+}
 
 function now(): string {
   return new Date().toISOString();
@@ -74,7 +72,6 @@ function mapUser(row: UserRecord): SessionPayload["user"] {
 export class AppStore {
   private readonly db: pg.Pool;
   private readonly ownsDb: boolean;
-  sessions = new Map<string, Session>();
 
   constructor(options: { connectionString: string } | { db: pg.Pool }) {
     if ("db" in options) {
@@ -114,9 +111,8 @@ export class AppStore {
 
   async resetForTests() {
     await this.db.query(
-      "TRUNCATE TABLE list_item_history, user_item_history, items, list_shares, default_shares, shopping_lists, magic_codes, users RESTART IDENTITY CASCADE",
+      "TRUNCATE TABLE sessions, list_item_history, user_item_history, items, list_shares, default_shares, shopping_lists, magic_codes, users RESTART IDENTITY CASCADE",
     );
-    this.sessions.clear();
   }
 
   async requestMagicCode(email: string, displayName?: string) {
@@ -165,8 +161,7 @@ export class AppStore {
     }
 
     const user = mapUser(userResult.rows[0]);
-    const token = randomBytes(24).toString("hex");
-    this.sessions.set(token, { token, userId: user.id, expiresAt: Date.now() + SESSION_TTL_MS });
+    const token = await this.createSession(user.id);
 
     return {
       token,
@@ -202,8 +197,7 @@ export class AppStore {
     }
 
     const user = mapUser(userResult.rows[0]);
-    const token = randomBytes(24).toString("hex");
-    this.sessions.set(token, { token, userId: user.id, expiresAt: Date.now() + SESSION_TTL_MS });
+    const token = await this.createSession(user.id);
 
     return {
       token,
@@ -211,16 +205,29 @@ export class AppStore {
     };
   }
 
-  getUserIdFromToken(token: string | undefined): number | null {
+  private async createSession(userId: number) {
+    const token = randomBytes(24).toString("hex");
+    await this.db.query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)", [
+      hashToken(token),
+      userId,
+      new Date(Date.now() + SESSION_TTL_MS).toISOString(),
+    ]);
+    return token;
+  }
+
+  /** The session's user, sliding its expiry forward; null for an unknown or expired token (which is removed). */
+  async getUserIdFromToken(token: string | undefined): Promise<number | null> {
     if (!token) return null;
-    const session = this.sessions.get(token);
-    if (!session) return null;
-    if (session.expiresAt <= Date.now()) {
-      this.sessions.delete(token);
-      return null;
+    const tokenHash = hashToken(token);
+    const result = await this.db.query<{ user_id: number }>(
+      "UPDATE sessions SET expires_at = $2 WHERE token_hash = $1 AND expires_at > now() RETURNING user_id",
+      [tokenHash, new Date(Date.now() + SESSION_TTL_MS).toISOString()],
+    );
+    if (result.rows[0]) {
+      return result.rows[0].user_id;
     }
-    session.expiresAt = Date.now() + SESSION_TTL_MS;
-    return session.userId;
+    await this.db.query("DELETE FROM sessions WHERE token_hash = $1", [tokenHash]);
+    return null;
   }
 
   async getSessionPayload(userId: number): Promise<SessionPayload> {
