@@ -305,42 +305,16 @@ app.patch("/api/items/:itemId", requireUser, async (req, res) => {
   }
 });
 
-let store: AppStore;
-let memCleanup: (() => Promise<void>) | null = null;
-
-async function createAppStore() {
-  if (process.env.USE_MEM_DB === "true") {
-    const { newDb } = await import("pg-mem");
-    const db = newDb();
-    const adapter = db.adapters.createPg();
-    const PgMemPool = adapter.Pool;
-    const memPool = new PgMemPool();
-    memCleanup = () => memPool.end();
-    return new AppStore({ db: memPool as any });
-  }
-  return new AppStore({ connectionString: config.databaseUrl });
-}
-
-const storePromise = createAppStore().then((s) => {
-  store = s;
-  return s;
-});
+const store = new AppStore({ connectionString: config.databaseUrl });
 
 async function start() {
-  await storePromise;
   await store.initialize();
   httpServer.listen(config.port, "0.0.0.0", () => {
     console.log(`server listening on ${config.port}`);
-    if (process.env.USE_MEM_DB === "true") {
-      console.log("using in-memory DB (USE_MEM_DB=true)");
-    }
   });
 }
 
-void start().catch(async (error) => {
+void start().catch((error) => {
   console.error(error);
-  if (memCleanup) {
-    try { await memCleanup(); } catch {}
-  }
   process.exit(1);
 });

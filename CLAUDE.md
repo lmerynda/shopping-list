@@ -7,7 +7,7 @@ Shared shopping lists: live sync between members, hidden completed items with qu
 - **Web app (PWA):** React 19 + Vite in `src/` (one screen tree in `src/App.tsx`), service worker and manifest in `public/`.
 - **Backend:** Express 5 + `ws` + Postgres in `server/` (`index.ts` routes, `store.ts` queries, SQL migrations in `server/migrations/`). Deployed on Railway (`railway.json`); the frontend deploys separately (`VITE_API_URL`).
 - **API:** REST under `/api` with a bearer session token (`/api/auth/request-code`, `/api/auth/verify`, `/api/lists`, `/api/lists/:id/items`, `/api/items/:id`, `/api/share-settings`, `/api/session`), and live updates on `/ws?token=&listId=`. `/api/test/*` routes exist for tests only.
-- **Tests:** `npm run test:unit` (vitest, pg-mem) and `npm run test:e2e` (Playwright against a local stack and a disposable Postgres container).
+- **Tests:** `npm run test:unit` (vitest; store tests on a fresh database in the local Docker Postgres) and `npm run test:e2e` (Playwright against a local stack and a disposable Postgres container).
 
 Run locally: `npm install`, `npm run db:up`, `npm run migrate`, `npm run dev`. Web on `127.0.0.1:4173`, API on `127.0.0.1:4000`, Postgres on `127.0.0.1:54329` (Docker).
 

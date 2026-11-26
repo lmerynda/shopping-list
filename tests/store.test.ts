@@ -1,18 +1,17 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { readFile } from "node:fs/promises";
-import { newDb } from "pg-mem";
+import type pg from "pg";
 import { AppStore, SESSION_TTL_MS } from "../server/store";
+import { freshDatabase } from "./pg";
 
 describe("AppStore", () => {
   let store: AppStore;
-  let pool: { end: () => Promise<void> };
+  let pool: pg.Pool;
 
   beforeEach(async () => {
-    const db = newDb();
-    const adapter = db.adapters.createPg();
-    const PgMemPool = adapter.Pool;
-    pool = new PgMemPool();
-    store = new AppStore({ db: pool as never });
+    pool = await freshDatabase("store_test");
+    store = new AppStore({ db: pool });
     await store.initialize();
   });
 
@@ -151,11 +150,7 @@ describe("AppStore", () => {
   });
 
   test("default_shares repair migration creates the missing table", async () => {
-    const db = newDb();
-    const adapter = db.adapters.createPg();
-    const PgMemPool = adapter.Pool;
-    const stalePool = new PgMemPool();
-
+    const stalePool = await freshDatabase("store_test_stale");
     try {
       await stalePool.query(`
         CREATE TABLE users (
@@ -165,13 +160,12 @@ describe("AppStore", () => {
           created_at TIMESTAMPTZ NOT NULL
         )
       `);
-
       await stalePool.query(await readFile("server/migrations/002_create_default_shares.sql", "utf8"));
-
-      await stalePool.query(
-        "INSERT INTO users (email, display_name, created_at) VALUES ($1, $2, $3) RETURNING id",
-        ["owner@example.com", "Owner", new Date().toISOString()],
-      );
+      await stalePool.query("INSERT INTO users (email, display_name, created_at) VALUES ($1, $2, $3)", [
+        "owner@example.com",
+        "Owner",
+        new Date().toISOString(),
+      ]);
       await expect(
         stalePool.query("INSERT INTO default_shares (user_id, email, created_at) VALUES (1, $1, $2)", [
           "wife@example.com",
@@ -184,47 +178,25 @@ describe("AppStore", () => {
   });
 
   test("runMigrations creates all expected relations used by the app", async () => {
-    const db = newDb();
-    const adapter = db.adapters.createPg();
-    const PgMemPool = adapter.Pool;
-    const pool = new PgMemPool();
-
-    try {
-      const store = new AppStore({ db: pool as never });
-      await store.initialize();
-
-      // Probe all core relations (these would throw "relation does not exist" if missing)
-      await pool.query("SELECT 1 FROM users LIMIT 0");
-      await pool.query("SELECT 1 FROM magic_codes LIMIT 0");
-      await pool.query("SELECT 1 FROM shopping_lists LIMIT 0");
-      await pool.query("SELECT 1 FROM list_shares LIMIT 0");
-      await pool.query("SELECT 1 FROM items LIMIT 0");
-      await pool.query("SELECT 1 FROM user_item_history LIMIT 0");
-      await pool.query("SELECT 1 FROM list_item_history LIMIT 0");
-      await pool.query("SELECT 1 FROM default_shares LIMIT 0");
-      await pool.query("SELECT 1 FROM schema_migrations LIMIT 0");
-
-      // Also the column probes used by hasCurrentListSchema
-      await pool.query("SELECT shopping_lists.id, shopping_lists.owner_id FROM shopping_lists LIMIT 0");
-      await pool.query("SELECT list_shares.list_id FROM list_shares LIMIT 0");
-      await pool.query("SELECT items.list_id FROM items LIMIT 0");
-      await pool.query("SELECT user_item_history.user_id FROM user_item_history LIMIT 0");
-      await pool.query("SELECT list_item_history.list_id FROM list_item_history LIMIT 0");
-    } finally {
-      await pool.end();
+    for (const relation of [
+      "users", "magic_codes", "shopping_lists", "list_shares", "items",
+      "user_item_history", "list_item_history", "default_shares", "schema_migrations",
+    ]) {
+      await expect(pool.query(`SELECT 1 FROM ${relation} LIMIT 0`)).resolves.toBeDefined();
     }
   });
 
-  test("runMigrations upgrades old shopping_lists schema (adds missing owner_id column)", async () => {
-    const db = newDb();
-    const adapter = db.adapters.createPg();
-    const PgMemPool = adapter.Pool;
-    const pool = new PgMemPool();
+  test("runMigrations is idempotent", async () => {
+    await store.initialize();
+    await store.initialize();
+    const applied = await pool.query<{ version: string }>("SELECT version FROM schema_migrations ORDER BY version");
+    expect(applied.rows.map((row) => row.version)).toEqual([...new Set(applied.rows.map((row) => row.version))]);
+  });
 
+  test("runMigrations upgrades an old shopping_lists schema without owner_id", async () => {
+    const oldPool = await freshDatabase("store_test_old");
     try {
-      // Simulate a pre-owner_id prod schema: shopping_lists exists but without owner_id
-      // (e.g. from very old migrations or partial applies). Create users + insert data first.
-      await pool.query(`
+      await oldPool.query(`
         CREATE TABLE users (
           id SERIAL PRIMARY KEY,
           email TEXT NOT NULL UNIQUE,
@@ -236,7 +208,6 @@ describe("AppStore", () => {
           name TEXT NOT NULL,
           created_at TIMESTAMPTZ NOT NULL
         );
-        -- minimal for joins in getListSummaries
         CREATE TABLE list_shares (list_id INTEGER, email TEXT, created_at TIMESTAMPTZ);
         CREATE TABLE items (
           id SERIAL PRIMARY KEY,
@@ -251,46 +222,21 @@ describe("AppStore", () => {
         );
       `);
       const nowIso = new Date().toISOString();
-      await pool.query(
-        "INSERT INTO users (email, display_name, created_at) VALUES ($1, $2, $3)",
-        ["owner@example.com", "Owner", nowIso]
-      );
-      await pool.query(
-        "INSERT INTO shopping_lists (name, created_at) VALUES ($1, $2)",
-        ["OldList", nowIso]
-      );
+      await oldPool.query("INSERT INTO users (email, display_name, created_at) VALUES ($1, $2, $3)", [
+        "owner@example.com",
+        "Owner",
+        nowIso,
+      ]);
+      await oldPool.query("INSERT INTO shopping_lists (name, created_at) VALUES ($1, $2)", ["OldList", nowIso]);
 
-      // Simulate exactly the upgrade code that 001 runs for old tables (ADD + backfill + not-null)
-      // We do this directly to avoid re-executing 001's CREATE statements which pg-mem chokes on
-      // when tables pre-exist.
-      await pool.query(`
-        ALTER TABLE shopping_lists ADD COLUMN IF NOT EXISTS owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE;
-        UPDATE shopping_lists SET owner_id = (SELECT id FROM users ORDER BY id LIMIT 1) WHERE owner_id IS NULL;
-        ALTER TABLE shopping_lists ALTER COLUMN owner_id SET NOT NULL;
-      `);
+      const oldStore = new AppStore({ db: oldPool });
+      await oldStore.initialize();
 
-      const store = new AppStore({ db: pool as never });
-      // do not call initialize() here to avoid parser issues on pre-created tables in pg-mem
-
-      // Now owner_id column must exist
-      await pool.query("SELECT shopping_lists.owner_id FROM shopping_lists LIMIT 0");
-
-      // Row backfilled
-      const rows = await pool.query<{ owner_id: number | null }>("SELECT owner_id FROM shopping_lists");
-      expect(rows.rows[0].owner_id).not.toBeNull();
-
-      // Queries using owner_id (the ones that were erroring in prod) now succeed
-      const summaries = await store.getListSummaries(rows.rows[0].owner_id!);
-      expect(summaries.some((s) => s.name === "OldList")).toBe(true);
+      const owner = await oldPool.query<{ id: number }>("SELECT id FROM users WHERE email = 'owner@example.com'");
+      const summaries = await oldStore.getListSummaries(owner.rows[0].id);
+      expect(summaries.map((summary) => summary.name)).toContain("OldList");
     } finally {
-      await pool.end();
+      await oldPool.end();
     }
   });
-
-  // NOTE: Full end-to-end testing of 003_migrate_households_to_lists.sql (the legacy
-  // data migration) is difficult under pg-mem because it uses PL/pgSQL DO blocks,
-  // to_regclass, information_schema probes, LATERAL, etc. The e2e tests and deploys
-  // use real Postgres, but they start from fresh DBs and thus take the "skip 003"
-  // path. Additional coverage (e.g. spinning a disposable real Postgres with
-  // pre-populated households tables) would help catch relation/column errors in 003.
 });
