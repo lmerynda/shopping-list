@@ -9,13 +9,27 @@ Kotlin + Jetpack Compose client for the shopping-list backend, with the PWA's fe
 - `sync/`: `SyncApi` (REST over OkHttp), `SyncMerge` (pure merge decisions), `SyncEngine` (push, pull, account-wide WebSocket, network callback, WorkManager job, sign-in and sign-out).
 - `ui/`: Home, List, Settings and Sign-in screens, plus the PWA palette in light and dark.
 
+## Dev and official
+
+Two apps install side by side, so experiments never touch the app in daily use:
+
+| | Groceries Dev | Groceries (official) |
+|---|---|---|
+| Package | `com.lmerynda.shoppinglist.dev` | `com.lmerynda.shoppinglist` |
+| Gradle variant | `devDebug` | `officialRelease` |
+| Server | local stack, `http://127.0.0.1:4000` through `adb reverse tcp:4000 tcp:4000` | production, `https://api.groceries.lmerynda.com` |
+| Icon | amber | green |
+
+All work, debugging and every e2e run use Groceries Dev. The official app changes only by a rollout, once the user approves the current work stream: build `officialRelease` from the approved commit and install it on the phone. A rollout that needs backend changes (new routes or migrations) needs the production backend deployed first, which is its own approval. The official build is not signed yet: the first rollout creates its release key, kept outside the repo.
+
 ## Build
 
 ```bash
-bash android/gradle.sh assembleDebug testDebugUnitTest
+bash android/gradle.sh assembleDevDebug testDevDebugUnitTest
+bash android/gradle.sh assembleOfficialRelease   # rollouts only
 ```
 
-`gradle.sh` pins JDK 21, the SDK at `F:\Android\Sdk` and `GRADLE_USER_HOME=F:\Android\gradle-home`, so nothing lands on C:. The APK is at `app/build/outputs/apk/debug/app-debug.apk`. Debug builds talk to `http://127.0.0.1:4000`, the local stack, through `adb reverse tcp:4000 tcp:4000`. No build points at Railway. A release build needs a production `API_URL` in `app/build.gradle.kts` first.
+`gradle.sh` pins JDK 21, the SDK at `F:\Android\Sdk` and `GRADLE_USER_HOME=F:\Android\gradle-home`, so nothing lands on C:. APKs: `app/build/outputs/apk/dev/debug/app-dev-debug.apk` and `app/build/outputs/apk/official/release/`.
 
 ## Emulator
 
@@ -32,7 +46,7 @@ The emulator registers with every adb server on the PC. Another project's harnes
 
 ## Test
 
-- JVM unit tests: `bash android/gradle.sh testDebugUnitTest`. They cover categories, suggestions, validation, sync JSON parsing and merge decisions.
+- JVM unit tests: `bash android/gradle.sh testDevDebugUnitTest`. They cover categories, suggestions, validation, sync JSON parsing and merge decisions.
 - Device guard: `node --test android/e2e/device.test.mjs`. A physical phone is refused unless `ON_PHONE=1`.
 - Local-only e2e, with no server: `ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/local.mjs`
 - Sync e2e: start the local stack first (`npm run db:up`, then `npm run dev:server`), then run `ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/sync.mjs`. It checks:
@@ -58,4 +72,4 @@ The emulator registers with every adb server on the PC. Another project's harnes
 
 Typing goes through `adb shell input text`, which drops characters from long strings, so `typeText` sends 8 characters at a time and checks each piece. Compose fields ignore `KEYCODE_MOVE_END`, so `clearText` deletes in both directions. uiautomator lists only what is on screen, so the tests close the keyboard before looking for rows it covers.
 
-Screenshots go to `android/e2e/results/`, which git ignores.
+The e2e drives Groceries Dev only and never the official app. Screenshots go to `android/e2e/results/`, which git ignores.

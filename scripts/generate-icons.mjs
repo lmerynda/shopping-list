@@ -2,12 +2,13 @@ import { writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 
 const OUTPUTS = [
-  ["public/icons/icon-192.png", 192, false],
-  ["public/icons/icon-512.png", 512, false],
-  ["public/icons/icon-maskable-512.png", 512, true],
-  ["public/icons/apple-touch-icon.png", 180, false],
-  // The native app's adaptive icon foreground (108 dp at xxxhdpi), on the same green as its background layer.
-  ["android/app/src/main/res/drawable-nodpi/ic_launcher_foreground.png", 432, true],
+  ["public/icons/icon-192.png", 192, "tile"],
+  ["public/icons/icon-512.png", 512, "tile"],
+  ["public/icons/icon-maskable-512.png", 512, "maskable"],
+  ["public/icons/apple-touch-icon.png", 180, "tile"],
+  // The native app's adaptive icon foreground (108 dp at xxxhdpi): the paper alone, over each app's own background
+  // colour (green for Groceries, amber for Groceries Dev).
+  ["android/app/src/main/res/drawable-nodpi/ic_launcher_foreground.png", 432, "foreground"],
 ];
 
 const COLORS = {
@@ -89,12 +90,13 @@ function strokeLine(canvas, ax, ay, bx, by, width, color) {
   }
 }
 
-function drawIcon(size, maskable) {
+/** mode: "tile" (green rounded tile), "maskable" (full-bleed green), "foreground" (no green: the paper alone). */
+function drawIcon(size, mode) {
   const scale = 4;
-  const canvas = createCanvas(size * scale, maskable ? COLORS.green : COLORS.transparent);
+  const canvas = createCanvas(size * scale, mode === "maskable" ? COLORS.green : COLORS.transparent);
   const s = canvas.size;
 
-  fillRoundedRect(canvas, s * 0.06, s * 0.06, s * 0.88, s * 0.88, s * 0.22, COLORS.green);
+  if (mode !== "foreground") fillRoundedRect(canvas, s * 0.06, s * 0.06, s * 0.88, s * 0.88, s * 0.22, COLORS.green);
   fillRoundedRect(canvas, s * 0.25, s * 0.18, s * 0.5, s * 0.64, s * 0.075, COLORS.paperShade);
   fillRoundedRect(canvas, s * 0.22, s * 0.15, s * 0.52, s * 0.64, s * 0.075, COLORS.paper);
 
@@ -172,7 +174,7 @@ function encodePng(canvas) {
   ]);
 }
 
-for (const [path, size, maskable] of OUTPUTS) {
-  writeFileSync(path, encodePng(drawIcon(size, maskable)));
+for (const [path, size, mode] of OUTPUTS) {
+  writeFileSync(path, encodePng(drawIcon(size, mode)));
   console.log(`wrote ${path}`);
 }

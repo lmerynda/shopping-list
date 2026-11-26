@@ -63,8 +63,9 @@ export function parseNodes(xml) {
   });
 }
 
-export const pkg = 'com.lmerynda.shoppinglist';
-export const apk = path.join(import.meta.dirname, '..', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk');
+// The e2e drives Groceries Dev only; the official app (com.lmerynda.shoppinglist) is never touched by tests.
+export const pkg = 'com.lmerynda.shoppinglist.dev';
+export const apk = path.join(import.meta.dirname, '..', 'app', 'build', 'outputs', 'apk', 'dev', 'debug', 'app-dev-debug.apk');
 export const resultsDir = path.join(import.meta.dirname, 'results');
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 /** Errors adb gives while its server restarts or the device re-registers, as opposed to a failing command. */
@@ -229,5 +230,5 @@ export function installApp() {
 }
 
 export function launch() {
-  adb('shell', 'am', 'start', '-W', '-n', `${pkg}/.MainActivity`);
+  adb('shell', 'am', 'start', '-W', '-n', `${pkg}/com.lmerynda.shoppinglist.MainActivity`);
 }

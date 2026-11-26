@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Debug: TLS everywhere except the adb-reversed local API. -->
+<!-- Groceries Dev: TLS everywhere except the adb-reversed local API. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">

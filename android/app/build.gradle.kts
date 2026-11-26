@@ -15,10 +15,22 @@ android {
         versionCode = 1
         versionName = "0.1.0"
     }
-    buildTypes {
-        debug {
+    // Two apps that install side by side (android/README.md, "Dev and official"):
+    // Groceries Dev is where work happens; Groceries is the official app, rolled forward once a work stream is approved.
+    flavorDimensions += "channel"
+    productFlavors {
+        create("dev") {
+            dimension = "channel"
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            resValue("string", "app_name", "Groceries Dev")
             // Local stack only, reached through `adb reverse tcp:4000 tcp:4000`.
             buildConfigField("String", "API_URL", "\"http://127.0.0.1:4000\"")
+        }
+        create("official") {
+            dimension = "channel"
+            resValue("string", "app_name", "Groceries")
+            buildConfigField("String", "API_URL", "\"https://api.groceries.lmerynda.com\"")
         }
     }
     buildFeatures {
@@ -34,6 +46,14 @@ android {
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+
+// Dev is a debug build (debuggable, so the e2e can read its database); official is a release build. The other two
+// combinations are never wanted.
+androidComponents {
+    beforeVariants { variant ->
+        variant.enable = (variant.flavorName == "dev") == (variant.buildType == "debug")
+    }
+}
 
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.08.00"))
