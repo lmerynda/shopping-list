@@ -66,7 +66,24 @@ export const pkg = 'com.lmerynda.shoppinglist';
 export const apk = path.join(import.meta.dirname, '..', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk');
 export const resultsDir = path.join(import.meta.dirname, 'results');
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
-export const adb = (...args) => execFileSync(adbPath, args, {encoding: 'utf8'});
+/** Errors adb gives while its server restarts or the device re-registers, as opposed to a failing command. */
+export const isDeviceDropout = message => /device '?[\w.:-]*'? not found|device offline|no devices\/emulators found|cannot connect to daemon|daemon not running/i.test(message);
+
+// Every call has a timeout: a hung guest (2026-11-26) made `adb shell` block for good, which stalled a run for 10 minutes.
+// The 5039 adb server was restarted under a run the same day, and every device dropped until it found them again, so a
+// dropout waits for the device and retries once.
+export function adb(...args) {
+  const run = () => execFileSync(adbPath, args, {encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe']});
+  try {
+    return run();
+  } catch (error) {
+    const message = `${error.message}\n${error.stderr ?? ''}`;
+    if (!isDeviceDropout(message)) throw error;
+    console.log(`  adb dropped the device (${message.split('\n').find(line => isDeviceDropout(line))?.trim()}); waiting for it`);
+    execFileSync(adbPath, ['wait-for-device'], {timeout: 90000});
+    return run();
+  }
+}
 
 if (!process.env.DEVICE_GUARD_TEST) {
   process.env.ANDROID_SERIAL = chooseDevice(parseDevices(adb('devices')), {
@@ -120,8 +137,27 @@ export function tap(id, ns = nodes()) {
 export async function typeText(id, text) {
   tap(id);
   await sleep(300);
-  adb('shell', 'input', 'text', encodeInputText(text));
+  // A long `input text` drops characters (81 typed, 53 arrived on 2026-11-26; 20-character pieces still lost some),
+  // so long text goes in 8-character pieces, each one checked before the next.
+  const before = control(id)?.text ?? '';
+  for (let at = 0; at < text.length; at += 8) {
+    adb('shell', 'input', 'text', encodeInputText(text.slice(at, at + 8)));
+    const expected = before + text.slice(0, at + 8);
+    if (text.length > 8) await waitFor(`${id} to show "${expected}"`, ns => control(id, ns)?.text === expected);
+  }
   await waitFor(`${id} to show "${text}"`, ns => control(id, ns)?.text === text);
+}
+
+/**
+ * Empties a text field. Compose fields ignore KEYCODE_MOVE_END and a tap can leave the cursor anywhere, so it deletes
+ * one character per position in both directions.
+ */
+export async function clearText(id) {
+  const length = control(id)?.text.length ?? 0;
+  tap(id);
+  await sleep(300);
+  adb('shell', 'input', 'keyevent', ...Array(length).fill(['KEYCODE_DEL', 'KEYCODE_FORWARD_DEL']).flat());
+  await waitFor(`${id} to be empty`, ns => control(id, ns)?.text === '');
 }
 
 /** App-only screenshots into e2e/results/: refuses when anything but the app is in front. */

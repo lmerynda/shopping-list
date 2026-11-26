@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 process.env.DEVICE_GUARD_TEST = '1';
-const {chooseDevice, sdkRoot, parseDevices, encodeInputText, parseNodes, unescapeXml} = await import('./device.mjs');
+const {chooseDevice, sdkRoot, parseDevices, encodeInputText, isDeviceDropout, parseNodes, unescapeXml} = await import('./device.mjs');
 
 const phone = 'adb-66120DLDV002B5-KbpdsP._adb-tls-connect._tcp';
 
@@ -57,6 +57,17 @@ test('typed text: spaces become %s, shell characters are escaped, non-ASCII and 
   assert.throws(() => encodeInputText(''), /nothing to type/);
   assert.throws(() => encodeInputText('Jabłka'), /ASCII only/);
   assert.throws(() => encodeInputText('100%'), /%/);
+});
+
+test('a device dropping off adb is told apart from a failing command', () => {
+  assert.ok(isDeviceDropout("adb.exe: device 'emulator-5582' not found"));
+  assert.ok(isDeviceDropout('adb.exe: device offline'));
+  assert.ok(isDeviceDropout('adb.exe: no devices/emulators found'));
+  assert.ok(isDeviceDropout('* daemon not running; starting now at tcp:5039'));
+  assert.ok(isDeviceDropout('cannot connect to daemon at tcp:5039'));
+  assert.ok(!isDeviceDropout('Error: Command failed: adb shell uiautomator dump /sdcard/ui.xml'));
+  assert.ok(!isDeviceDropout('Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]'));
+  assert.ok(!isDeviceDropout(''));
 });
 
 test('uiautomator dump parsing', () => {
