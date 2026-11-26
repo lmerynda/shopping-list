@@ -85,10 +85,10 @@ function requireUser(req: express.Request, res: express.Response, next: express.
   next();
 }
 
-type Client = { ws: import("ws").WebSocket; userId: number; listId: number };
+type Client = { ws: import("ws").WebSocket; userId: number; listId: string };
 const clients = new Set<Client>();
 
-function broadcastList(listId: number) {
+function broadcastList(listId: string) {
   for (const client of clients) {
     if (client.listId === listId && client.ws.readyState === client.ws.OPEN) {
       client.ws.send(JSON.stringify({ type: "list-updated", listId }));
@@ -99,7 +99,7 @@ function broadcastList(listId: number) {
 wss.on("connection", async (ws, req) => {
   const url = new URL(req.url ?? "", "http://localhost");
   const token = url.searchParams.get("token") ?? undefined;
-  const listId = Number(url.searchParams.get("listId"));
+  const listId = url.searchParams.get("listId") ?? "";
   const userId = store.getUserIdFromToken(token);
 
   if (!userId || !listId) {
@@ -230,14 +230,14 @@ app.post("/api/lists", requireUser, async (req, res) => {
     return;
   }
   const userId = (req as express.Request & { userId: number }).userId;
-  const id = await store.createList(userId, parsed.data.name);
+  const id = await store.createList(userId, parsed.data.id, parsed.data.name);
   res.status(201).json({ id });
 });
 
 app.get("/api/lists/:listId", requireUser, async (req, res) => {
   const userId = (req as express.Request & { userId: number }).userId;
   try {
-    res.json(await store.getListState(userId, Number(req.params.listId)));
+    res.json(await store.getListState(userId, String(req.params.listId)));
   } catch {
     res.status(403).json({ error: "Forbidden" });
   }
@@ -246,8 +246,8 @@ app.get("/api/lists/:listId", requireUser, async (req, res) => {
 app.delete("/api/lists/:listId", requireUser, async (req, res) => {
   const userId = (req as express.Request & { userId: number }).userId;
   try {
-    await store.deleteList(userId, Number(req.params.listId));
-    broadcastList(Number(req.params.listId));
+    await store.deleteList(userId, String(req.params.listId));
+    broadcastList(String(req.params.listId));
     res.status(204).end();
   } catch {
     res.status(403).json({ error: "Forbidden" });
@@ -257,7 +257,7 @@ app.delete("/api/lists/:listId", requireUser, async (req, res) => {
 app.get("/api/lists/:listId/item-suggestions", requireUser, async (req, res) => {
   const userId = (req as express.Request & { userId: number }).userId;
   try {
-    res.json(await store.getItemSuggestions(userId, Number(req.params.listId), String(req.query.q ?? "")));
+    res.json(await store.getItemSuggestions(userId, String(req.params.listId), String(req.query.q ?? "")));
   } catch {
     res.status(403).json({ error: "Forbidden" });
   }
@@ -270,9 +270,9 @@ app.post("/api/lists/:listId/items", requireUser, async (req, res) => {
     return;
   }
   const userId = (req as express.Request & { userId: number }).userId;
-  const listId = Number(req.params.listId);
+  const listId = String(req.params.listId);
   try {
-    const itemId = await store.addListItem(userId, listId, parsed.data.name);
+    const itemId = await store.addListItem(userId, listId, parsed.data.id, parsed.data.name);
     broadcastList(listId);
     res.status(201).json({ id: itemId });
   } catch {
@@ -288,20 +288,11 @@ app.patch("/api/items/:itemId", requireUser, async (req, res) => {
   }
   const userId = (req as express.Request & { userId: number }).userId;
   try {
-    await store.updateItem(userId, Number(req.params.itemId), parsed.data);
+    const listId = await store.updateItem(userId, String(req.params.itemId), parsed.data);
     res.status(204).end();
+    broadcastList(listId);
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : "Unable to update item" });
-    return;
-  }
-
-  try {
-    const listId = await store.getItemListId(Number(req.params.itemId));
-    if (listId) {
-      broadcastList(listId);
-    }
-  } catch {
-    // best effort
   }
 });
 

@@ -11,6 +11,7 @@ export const verifyCodeSchema = z.object({
 });
 
 export const createListSchema = z.object({
+  id: z.uuid(),
   name: z.string().trim().min(1).max(80),
 });
 
@@ -19,6 +20,7 @@ export const shareSettingsSchema = z.object({
 });
 
 export const addItemSchema = z.object({
+  id: z.uuid(),
   name: z.string().trim().min(1).max(120),
 });
 

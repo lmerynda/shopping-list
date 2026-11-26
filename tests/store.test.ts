@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type pg from "pg";
 import { AppStore, SESSION_TTL_MS } from "../server/store";
@@ -60,9 +61,9 @@ describe("AppStore", () => {
     const code = await store.requestMagicCode("owner@example.com", "Owner");
     const session = await store.verifyMagicCode("owner@example.com", code);
     const groceries = (await store.getListSummaries(session!.session.user.id))[0];
-    const hardwareId = await store.createList(session!.session.user.id, "Hardware");
+    const hardwareId = await store.createList(session!.session.user.id, randomUUID(), "Hardware");
 
-    await store.addListItem(session!.session.user.id, hardwareId, "Trash bags");
+    await store.addListItem(session!.session.user.id, hardwareId, randomUUID(), "Trash bags");
 
     const groceriesState = await store.getListState(session!.session.user.id, groceries.id);
     const hardwareState = await store.getListState(session!.session.user.id, hardwareId);
@@ -82,11 +83,56 @@ describe("AppStore", () => {
     expect(await store.getListSummaries(session!.session.user.id)).toHaveLength(0);
   });
 
+  test("deleting a list leaves a tombstone and refuses further writes to it", async () => {
+    const session = await store.devLogin("owner@example.com", "Owner");
+    const userId = session.session.user.id;
+    const listId = await store.createList(userId, randomUUID(), "Party");
+    const itemId = await store.addListItem(userId, listId, randomUUID(), "Chips");
+
+    await store.deleteList(userId, listId);
+
+    const row = await pool.query<{ deleted_at: Date | null }>("SELECT deleted_at FROM shopping_lists WHERE id = $1", [listId]);
+    expect(row.rows[0].deleted_at).not.toBeNull();
+    expect((await pool.query("SELECT 1 FROM items WHERE list_id = $1", [listId])).rowCount).toBe(0);
+    await expect(store.getListState(userId, listId)).rejects.toThrow(/forbidden/i);
+    await expect(store.addListItem(userId, listId, randomUUID(), "Dip")).rejects.toThrow(/forbidden/i);
+    await expect(store.updateItem(userId, itemId, { status: "completed" })).rejects.toThrow(/not found/i);
+    await expect(store.deleteList(userId, listId)).rejects.toThrow(/forbidden/i);
+  });
+
+  test("only the owner can delete a list", async () => {
+    const owner = await store.devLogin("owner@example.com", "Owner");
+    await store.updateDefaultShareEmails(owner.session.user.id, ["wife@example.com"]);
+    const listId = await store.createList(owner.session.user.id, randomUUID(), "Shared");
+    const wife = await store.devLogin("wife@example.com", "Wife");
+
+    await expect(store.deleteList(wife.session.user.id, listId)).rejects.toThrow(/forbidden/i);
+    expect((await store.getListState(owner.session.user.id, listId)).list.name).toBe("Shared");
+  });
+
+  test("creating a list or item twice with the same id keeps one row", async () => {
+    const session = await store.devLogin("owner@example.com", "Owner");
+    const userId = session.session.user.id;
+    const listId = randomUUID();
+    const itemId = randomUUID();
+
+    await store.createList(userId, listId, "Retry");
+    await store.createList(userId, listId, "Retry");
+    await store.addListItem(userId, listId, itemId, "Eggs");
+    await store.updateItem(userId, itemId, { status: "completed" });
+    await store.addListItem(userId, listId, itemId, "Eggs");
+
+    expect((await store.getListSummaries(userId)).filter((list) => list.id === listId)).toHaveLength(1);
+    const state = await store.getListState(userId, listId);
+    expect(state.activeItems).toHaveLength(0);
+    expect(state.completedItems.map((item) => item.id)).toEqual([itemId]);
+  });
+
   test("shares new lists with default share emails", async () => {
     const ownerCode = await store.requestMagicCode("owner@example.com", "Owner");
     const ownerSession = await store.verifyMagicCode("owner@example.com", ownerCode);
     await store.updateDefaultShareEmails(ownerSession!.session.user.id, ["wife@example.com"]);
-    const sharedListId = await store.createList(ownerSession!.session.user.id, "Hardware");
+    const sharedListId = await store.createList(ownerSession!.session.user.id, randomUUID(), "Hardware");
 
     const memberCode = await store.requestMagicCode("wife@example.com", "Wife");
     const memberSession = await store.verifyMagicCode("wife@example.com", memberCode);
@@ -109,8 +155,8 @@ describe("AppStore", () => {
     const ownerSession = await store.verifyMagicCode("owner@example.com", ownerCode);
     const groceries = (await store.getListSummaries(ownerSession!.session.user.id))[0];
 
-    await store.addListItem(ownerSession!.session.user.id, groceries.id, "Milk");
-    await store.addListItem(ownerSession!.session.user.id, groceries.id, "Maple syrup");
+    await store.addListItem(ownerSession!.session.user.id, groceries.id, randomUUID(), "Milk");
+    await store.addListItem(ownerSession!.session.user.id, groceries.id, randomUUID(), "Maple syrup");
 
     const suggestions = await store.getItemSuggestions(ownerSession!.session.user.id, groceries.id, "m");
 
@@ -130,8 +176,8 @@ describe("AppStore", () => {
     const ownerSession = await store.verifyMagicCode("owner@example.com", ownerCode);
     const groceries = (await store.getListSummaries(ownerSession!.session.user.id))[0];
 
-    await store.addListItem(ownerSession!.session.user.id, groceries.id, "Milk");
-    await store.addListItem(ownerSession!.session.user.id, groceries.id, " milk ");
+    await store.addListItem(ownerSession!.session.user.id, groceries.id, randomUUID(), "Milk");
+    await store.addListItem(ownerSession!.session.user.id, groceries.id, randomUUID(), " milk ");
 
     const state = await store.getListState(ownerSession!.session.user.id, groceries.id);
     expect(state.activeItems).toHaveLength(1);

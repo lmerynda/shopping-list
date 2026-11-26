@@ -5,7 +5,7 @@ export type User = {
 };
 
 export type ShoppingList = {
-  id: number;
+  id: string;
   ownerId: number;
   ownerName: string;
   name: string;
@@ -25,8 +25,8 @@ export type Category = {
 };
 
 export type ShoppingItem = {
-  id: number;
-  listId: number;
+  id: string;
+  listId: string;
   name: string;
   normalizedName: string;
   categoryKey: string;

@@ -1,5 +1,5 @@
-import { randomBytes } from "node:crypto";
-import { Pool } from "pg";
+import { randomBytes, randomUUID } from "node:crypto";
+import pg from "pg";
 import { DEFAULT_CATEGORIES, inferDefaultCategory, normalizeItemName, sortCategories } from "../src/lib/categories.js";
 import { ITEM_CATALOG } from "../src/lib/itemCatalog.js";
 import type { ItemSuggestion, SessionPayload, ShoppingListState, ShoppingListSummary } from "../src/lib/types.js";
@@ -13,10 +13,11 @@ type Session = {
 
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-type Queryable = {
-  query<Result = unknown>(text: string, values?: unknown[]): Promise<{ rows: Result[]; rowCount: number | null }>;
-  end?: () => Promise<void>;
-};
+type Queryable = Pick<pg.PoolClient, "query">;
+
+// Every list and item write runs under this lock, so change versions are handed out in commit order and
+// a client reading the changes feed can never skip a version that commits late.
+const WRITE_LOCK = 7_406_001;
 
 type UserRecord = {
   id: number;
@@ -25,8 +26,8 @@ type UserRecord = {
 };
 
 type ItemRecord = {
-  id: number;
-  listid: number;
+  id: string;
+  listid: string;
   name: string;
   status: "active" | "completed";
   completedat: string | null;
@@ -71,23 +72,34 @@ function mapUser(row: UserRecord): SessionPayload["user"] {
 }
 
 export class AppStore {
-  private readonly db: Queryable;
+  private readonly db: pg.Pool;
   private readonly ownsDb: boolean;
   sessions = new Map<string, Session>();
 
-  constructor(options: { connectionString?: string; db?: Queryable }) {
-    if (options.db) {
+  constructor(options: { connectionString: string } | { db: pg.Pool }) {
+    if ("db" in options) {
       this.db = options.db;
       this.ownsDb = false;
       return;
     }
-
-    if (!options.connectionString) {
-      throw new Error("AppStore requires either a connection string or a queryable db");
-    }
-
-    this.db = new Pool({ connectionString: options.connectionString });
+    this.db = new pg.Pool({ connectionString: options.connectionString });
     this.ownsDb = true;
+  }
+
+  private async write<T>(work: (db: Queryable) => Promise<T>): Promise<T> {
+    const client = await this.db.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock($1)", [WRITE_LOCK]);
+      const result = await work(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async initialize() {
@@ -95,7 +107,7 @@ export class AppStore {
   }
 
   async close() {
-    if (this.ownsDb && this.db.end) {
+    if (this.ownsDb) {
       await this.db.end();
     }
   }
@@ -223,13 +235,14 @@ export class AppStore {
   }
 
   async ensureDefaultList(userId: number) {
-    const existing = await this.db.query<{ id: number }>("SELECT id FROM shopping_lists WHERE owner_id = $1 LIMIT 1", [
-      userId,
-    ]);
+    const existing = await this.db.query<{ id: string }>(
+      "SELECT id FROM shopping_lists WHERE owner_id = $1 AND deleted_at IS NULL LIMIT 1",
+      [userId],
+    );
     if (existing.rows[0]) {
       return existing.rows[0].id;
     }
-    return this.createList(userId, "Groceries");
+    return this.createList(userId, randomUUID(), "Groceries");
   }
 
   async getDefaultShareEmails(userId: number) {
@@ -257,38 +270,44 @@ export class AppStore {
     return inferDefaultCategory(name);
   }
 
-  async createList(userId: number, name: string) {
-    const timestamp = now();
-    const result = await this.db.query<{ id: number }>(
-      "INSERT INTO shopping_lists (owner_id, name, created_at) VALUES ($1, $2, $3) RETURNING id",
-      [userId, name.trim(), timestamp],
+  async createList(userId: number, listId: string, name: string) {
+    return this.write((db) => this.insertList(db, userId, listId, name, now()));
+  }
+
+  /** Creates the list with the owner's default shares. A repeated id is a no-op (the client retried). */
+  private async insertList(db: Queryable, userId: number, listId: string, name: string, createdAt: string) {
+    const inserted = await db.query(
+      "INSERT INTO shopping_lists (id, owner_id, name, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING",
+      [listId, userId, name.trim(), createdAt],
     );
-    const listId = result.rows[0].id;
-    for (const email of await this.getDefaultShareEmails(userId)) {
-      await this.db.query("INSERT INTO list_shares (list_id, email, created_at) VALUES ($1, $2, $3)", [
-        listId,
-        email,
-        timestamp,
-      ]);
+    if (inserted.rowCount === 0) {
+      return listId;
+    }
+    const shares = await db.query<{ email: string }>("SELECT email FROM default_shares WHERE user_id = $1", [userId]);
+    for (const { email } of shares.rows) {
+      await db.query("INSERT INTO list_shares (list_id, email, created_at) VALUES ($1, $2, $3)", [listId, email, createdAt]);
     }
     return listId;
   }
 
-  async deleteList(userId: number, listId: number) {
-    const result = await this.db.query<{ id: number }>(
-      "DELETE FROM shopping_lists WHERE id = $1 AND owner_id = $2 RETURNING id",
-      [listId, userId],
-    );
-    if (!result.rows[0]) {
-      throw new Error("Forbidden");
-    }
+  async deleteList(userId: number, listId: string) {
+    await this.write(async (db) => {
+      const result = await db.query<{ id: string }>(
+        "UPDATE shopping_lists SET deleted_at = $3 WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL RETURNING id",
+        [listId, userId, now()],
+      );
+      if (!result.rows[0]) {
+        throw new Error("Forbidden");
+      }
+      // The list stays as a tombstone (with its shares, so members' changes feeds report it); its items go.
+      await db.query("DELETE FROM items WHERE list_id = $1", [listId]);
+      await db.query("DELETE FROM list_item_history WHERE list_id = $1", [listId]);
+    });
   }
 
-  async ensureListAccess(userId: number, listId: number) {
-    const userResult = await this.db.query<{ email: string }>("SELECT email FROM users WHERE id = $1", [userId]);
-    const email = userResult.rows[0]?.email;
-    const result = await this.db.query<{
-      id: number;
+  async ensureListAccess(userId: number, listId: string, db: Queryable = this.db) {
+    const result = await db.query<{
+      id: string;
       ownerid: number;
       ownername: string;
       name: string;
@@ -297,17 +316,18 @@ export class AppStore {
       `
         SELECT shopping_lists.id,
                shopping_lists.owner_id AS ownerId,
-               users.display_name AS ownerName,
+               owner.display_name AS ownerName,
                shopping_lists.name,
                shopping_lists.created_at AS createdAt
         FROM shopping_lists
-        JOIN users ON users.id = shopping_lists.owner_id
-        LEFT JOIN list_shares ON list_shares.list_id = shopping_lists.id
+        JOIN users owner ON owner.id = shopping_lists.owner_id
+        JOIN users viewer ON viewer.id = $2
         WHERE shopping_lists.id = $1
-          AND (shopping_lists.owner_id = $2 OR list_shares.email = $3)
-        LIMIT 1
+          AND shopping_lists.deleted_at IS NULL
+          AND (shopping_lists.owner_id = viewer.id
+               OR EXISTS (SELECT 1 FROM list_shares WHERE list_shares.list_id = shopping_lists.id AND list_shares.email = viewer.email))
       `,
-      [listId, userId, email],
+      [listId, userId],
     );
     const list = result.rows[0];
     if (!list) {
@@ -322,38 +342,38 @@ export class AppStore {
     };
   }
 
-  async addListItem(userId: number, listId: number, name: string) {
-    await this.ensureListAccess(userId, listId);
-    const timestamp = now();
-    const normalized = normalizeItemName(name);
-    const existingActive = await this.db.query<{ id: number }>(
-      "SELECT id FROM items WHERE list_id = $1 AND normalized_name = $2 AND status = 'active' ORDER BY id LIMIT 1",
-      [listId, normalized],
-    );
-    if (existingActive.rows[0]) {
-      await this.recordItemHistory(userId, listId, name, timestamp);
-      return existingActive.rows[0].id;
-    }
-
-    const categoryKey = this.resolveCategory(name);
-    const result = await this.db.query<{ id: number }>(
-      `
-        INSERT INTO items (list_id, name, normalized_name, category_key, status, created_at, updated_at, completed_at)
-        VALUES ($1, $2, $3, $4, 'active', $5, $6, NULL)
-        RETURNING id
-      `,
-      [listId, name.trim(), normalized, categoryKey, timestamp, timestamp],
-    );
-    await this.recordItemHistory(userId, listId, name, timestamp);
-    return result.rows[0].id;
+  /** Adds an item, or returns the id of the active item with the same name already on the list. */
+  async addListItem(userId: number, listId: string, itemId: string, name: string) {
+    return this.write(async (db) => {
+      await this.ensureListAccess(userId, listId, db);
+      const timestamp = now();
+      const normalized = normalizeItemName(name);
+      await this.recordItemHistory(db, userId, listId, name, timestamp);
+      const existingActive = await db.query<{ id: string }>(
+        "SELECT id FROM items WHERE list_id = $1 AND normalized_name = $2 AND status = 'active' AND deleted_at IS NULL ORDER BY created_at LIMIT 1",
+        [listId, normalized],
+      );
+      if (existingActive.rows[0]) {
+        return existingActive.rows[0].id;
+      }
+      await db.query(
+        `
+          INSERT INTO items (id, list_id, name, normalized_name, category_key, status, created_at, updated_at, completed_at)
+          VALUES ($1, $2, $3, $4, $5, 'active', $6, $6, NULL)
+          ON CONFLICT (id) DO NOTHING
+        `,
+        [itemId, listId, name.trim(), normalized, this.resolveCategory(name), timestamp],
+      );
+      return itemId;
+    });
   }
 
-  async recordItemHistory(userId: number, listId: number, name: string, timestamp = now()) {
+  private async recordItemHistory(db: Queryable, userId: number, listId: string, name: string, timestamp: string) {
     const displayName = name.trim();
     const normalized = normalizeItemName(displayName);
     if (!normalized) return;
 
-    await this.db.query(
+    await db.query(
       `
         INSERT INTO user_item_history (user_id, normalized_name, display_name, use_count, last_used_at)
         VALUES ($1, $2, $3, 1, $4)
@@ -364,7 +384,7 @@ export class AppStore {
       `,
       [userId, normalized, displayName, timestamp],
     );
-    await this.db.query(
+    await db.query(
       `
         INSERT INTO list_item_history (list_id, normalized_name, display_name, use_count, last_used_at)
         VALUES ($1, $2, $3, 1, $4)
@@ -377,7 +397,7 @@ export class AppStore {
     );
   }
 
-  async getItemSuggestions(userId: number, listId: number, query: string): Promise<ItemSuggestion[]> {
+  async getItemSuggestions(userId: number, listId: string, query: string): Promise<ItemSuggestion[]> {
     await this.ensureListAccess(userId, listId);
     const normalizedQuery = normalizeItemName(query);
     const pattern = `${normalizedQuery}%`;
@@ -451,48 +471,39 @@ export class AppStore {
       .map(({ score: _score, ...suggestion }) => suggestion);
   }
 
-  async updateItem(userId: number, itemId: number, patch: { name?: string; status?: "active" | "completed" }) {
-    const itemResult = await this.db.query<ItemRecord>(
-      "SELECT id, list_id AS listId, name, status, completed_at AS completedAt FROM items WHERE id = $1",
-      [itemId],
-    );
-    const item = itemResult.rows[0];
-    if (!item) {
-      throw new Error("Item not found");
-    }
-    await this.ensureListAccess(userId, item.listid);
+  /** Returns the item's list id, for live-update broadcasts. */
+  async updateItem(userId: number, itemId: string, patch: { name?: string; status?: "active" | "completed" }) {
+    return this.write(async (db) => {
+      const itemResult = await db.query<ItemRecord>(
+        "SELECT id, list_id AS listId, name, status, completed_at AS completedAt FROM items WHERE id = $1 AND deleted_at IS NULL",
+        [itemId],
+      );
+      const item = itemResult.rows[0];
+      if (!item) {
+        throw new Error("Item not found");
+      }
+      await this.ensureListAccess(userId, item.listid, db);
 
-    const nextName = patch.name?.trim() || item.name;
-    const nextNormalized = normalizeItemName(nextName);
-    const nextCategory = this.resolveCategory(nextName);
-    const nextStatus = patch.status ?? item.status;
-    const completedAt = nextStatus === "completed" ? item.completedat ?? now() : null;
-
-    await this.db.query(
-      `
-        UPDATE items
-        SET name = $1,
-            normalized_name = $2,
-            category_key = $3,
-            status = $4,
-            updated_at = $5,
-            completed_at = $6
-        WHERE id = $7
-      `,
-      [nextName, nextNormalized, nextCategory, nextStatus, now(), completedAt, itemId],
-    );
-  }
-
-  async getItemListId(itemId: number) {
-    const result = await this.db.query<{ listid: number }>("SELECT list_id AS listId FROM items WHERE id = $1", [itemId]);
-    return result.rows[0]?.listid ?? null;
+      const nextName = patch.name?.trim() || item.name;
+      const nextStatus = patch.status ?? item.status;
+      const completedAt = nextStatus === "completed" ? toIsoString(item.completedat) ?? now() : null;
+      await db.query(
+        `
+          UPDATE items
+          SET name = $1, normalized_name = $2, category_key = $3, status = $4, updated_at = $5, completed_at = $6
+          WHERE id = $7
+        `,
+        [nextName, normalizeItemName(nextName), this.resolveCategory(nextName), nextStatus, now(), completedAt, itemId],
+      );
+      return item.listid;
+    });
   }
 
   async getListSummaries(userId: number): Promise<ShoppingListSummary[]> {
     const userResult = await this.db.query<{ email: string }>("SELECT email FROM users WHERE id = $1", [userId]);
     const email = userResult.rows[0]?.email;
     const result = await this.db.query<{
-      id: number;
+      id: string;
       ownerid: number;
       ownername: string;
       name: string;
@@ -512,9 +523,10 @@ export class AppStore {
                shopping_lists.owner_id <> $1 AS shared
         FROM shopping_lists
         JOIN users ON users.id = shopping_lists.owner_id
-        LEFT JOIN list_shares ON list_shares.list_id = shopping_lists.id
-        LEFT JOIN items ON items.list_id = shopping_lists.id
-        WHERE shopping_lists.owner_id = $1 OR list_shares.email = $2
+        LEFT JOIN items ON items.list_id = shopping_lists.id AND items.deleted_at IS NULL
+        WHERE shopping_lists.deleted_at IS NULL
+          AND (shopping_lists.owner_id = $1
+               OR EXISTS (SELECT 1 FROM list_shares WHERE list_shares.list_id = shopping_lists.id AND list_shares.email = $2))
         GROUP BY shopping_lists.id, shopping_lists.owner_id, users.display_name, shopping_lists.name, shopping_lists.created_at
         ORDER BY shopping_lists.name
       `,
@@ -533,13 +545,13 @@ export class AppStore {
     }));
   }
 
-  async getListState(userId: number, listId: number): Promise<ShoppingListState> {
+  async getListState(userId: number, listId: string): Promise<ShoppingListState> {
     const list = await this.ensureListAccess(userId, listId);
     const categoryMap = new Map<string, number>(DEFAULT_CATEGORIES.map((category) => [category.key, category.sortOrder]));
     const categoryLabels = new Map<string, string>(DEFAULT_CATEGORIES.map((category) => [category.key, category.label]));
     const rowsResult = await this.db.query<{
-      id: number;
-      listid: number;
+      id: string;
+      listid: string;
       name: string;
       normalizedname: string;
       categorykey: string;
@@ -559,7 +571,7 @@ export class AppStore {
                updated_at AS updatedAt,
                completed_at AS completedAt
         FROM items
-        WHERE list_id = $1
+        WHERE list_id = $1 AND deleted_at IS NULL
       `,
       [listId],
     );

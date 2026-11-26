@@ -8,7 +8,7 @@ const THEME_KEY = "shopping-list-theme";
 
 type AuthStep = "request" | "verify";
 type Theme = "light" | "dark";
-type Route = { name: "home" } | { name: "list"; listId: number } | { name: "settings" };
+type Route = { name: "home" } | { name: "list"; listId: string } | { name: "settings" };
 type IconName =
   | "add" | "arrowBack" | "check" | "chevronDown" | "close" | "delete" | "email"
   | "group" | "list" | "more" | "palette" | "person" | "refresh" | "settings"
@@ -26,8 +26,8 @@ function getInitialTheme(): Theme {
 
 function parseRoute(): Route {
   const hash = window.location.hash.replace(/^#/, "") || "/";
-  const match = hash.match(/^\/lists\/(\d+)$/);
-  if (match) return { name: "list", listId: Number(match[1]) };
+  const match = hash.match(/^\/lists\/([0-9a-f-]{36})$/i);
+  if (match) return { name: "list", listId: match[1] };
   if (hash === "/settings") return { name: "settings" };
   return { name: "home" };
 }
@@ -268,7 +268,7 @@ function ListsHome(props: {
   lists: ShoppingListSummary[];
   token: string;
   session: SessionPayload;
-  onOpenList: (listId: number) => void;
+  onOpenList: (listId: string) => void;
   onOpenSettings: () => void;
   onRefresh: () => void;
 }) {
@@ -280,7 +280,7 @@ function ListsHome(props: {
     if (!listName.trim() || busy) return;
     setBusy(true);
     try {
-      await api("/api/lists", { method: "POST", body: JSON.stringify({ name: listName.trim() }) }, props.token);
+      await api("/api/lists", { method: "POST", body: JSON.stringify({ id: crypto.randomUUID(), name: listName.trim() }) }, props.token);
       setListName("");
       setCreating(false);
       props.onRefresh();
@@ -375,7 +375,7 @@ function ListDetail(props: {
     setItemName("");
     setSuggestions([]);
     try {
-      await api(`/api/lists/${props.state!.list.id}/items`, { method: "POST", body: JSON.stringify({ name: nextName }) }, props.token);
+      await api(`/api/lists/${props.state!.list.id}/items`, { method: "POST", body: JSON.stringify({ id: crypto.randomUUID(), name: nextName }) }, props.token);
       props.onRefresh();
     } finally {
       setAdding(false);
@@ -553,7 +553,7 @@ function ItemList(props: {
   items: ShoppingListState["activeItems"];
   actionLabel: string;
   completed?: boolean;
-  onAction: (itemId: number) => Promise<void>;
+  onAction: (itemId: string) => Promise<void>;
 }) {
   if (props.items.length === 0) {
     return (
