@@ -256,7 +256,8 @@ fun SignInScreen(
     LaunchedEffect(state.signedIn) { if (state.signedIn) onDone() }
     var displayName by remember(state.displayName) { mutableStateOf(state.displayName) }
     var email by remember(state.email) { mutableStateOf(state.email) }
-    var code by remember { mutableStateOf("") }
+    // A code belongs to one request: going back to change the email and asking again starts with an empty field.
+    var code by remember(state.step) { mutableStateOf("") }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         AppTopBar(title = "Sign in", navigation = { BackButton(onBack) })
         Column(

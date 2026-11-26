@@ -26,6 +26,8 @@ export ANDROID_AVD_HOME='F:\Android\avd' ANDROID_ADB_SERVER_PORT=5039
 F:/Android/Sdk/emulator/emulator.exe -avd shoplist -port 5580 -no-window -no-audio -no-boot-anim -no-snapshot-save
 ```
 
+`shoplist-b` is an identical twin AVD (same image, device and data size) for when `shoplist` is locked. On 2026-11-26 the `shoplist` guest stopped answering `adb shell` and its console, and its qemu process would not exit even when force-stopped, which keeps the AVD locked. Run the twin on port 5582 (`-avd shoplist-b -port 5582`, as `emulator-5582`) and set `ANDROID_SERIAL=emulator-5582`.
+
 The emulator registers with every adb server on the PC. Another project's harness that picks "the only emulator" can still grab `emulator-5580` when its own emulator is down. This happened once on 2026-11-25, when Commander's e2e drove it.
 
 ## Test
@@ -42,7 +44,18 @@ The emulator registers with every adb server on the PC. Another project's harnes
   - an owner's delete reaches the partner;
   - a lost session keeps local data and resyncs after signing in again;
   - sign-out clears the device.
+- Members e2e, also on the local stack: `ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/members.mjs`. It checks:
+  - the new-list dialog refuses blank and 81-character names and takes 80;
+  - sign-in refuses an implausible email, shows the wrong-code error, and "Change email" starts the next code empty;
+  - default sharing refuses implausible emails, keeps one row per address whatever the case, and syncs a removal;
+  - someone else's shared list appears live, with non-ASCII names intact and creation order kept within a category ("Item 2", "Item 10", "Item 1");
+  - a member has no "Delete list";
+  - check-offs and re-adds travel both ways live;
+  - item names refuse blank and 121 characters, and 120 syncs in full;
+  - the partner's delete removes the list from the member's screen, leaving no unsynced rows;
+  - sign-out asks first only when an edit hasn't synced; Cancel keeps the account.
+- Everything above in one go, local stack running: `ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 npm run test:android`.
+
+Typing goes through `adb shell input text`, which drops characters from long strings, so `typeText` sends 8 characters at a time and checks each piece. Compose fields ignore `KEYCODE_MOVE_END`, so `clearText` deletes in both directions. uiautomator lists only what is on screen, so the tests close the keyboard before looking for rows it covers.
 
 Screenshots go to `android/e2e/results/`, which git ignores.
-
-Verified on 2026-11-25 on `emulator-5580`: both e2e suites pass, along with 44 JVM tests. It has not been tried on the user's phone yet.
