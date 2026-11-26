@@ -27,18 +27,19 @@ export const DEFAULT_CATEGORIES: CategoryDefinition[] = [
   { key: "other", label: "Other", sortOrder: 90 },
 ];
 
+// Each keyword also matches its plural (eggs, potatoes, trash bags).
 const KEYWORD_MAP: Array<{ match: RegExp; category: CategoryKey }> = [
   {
-    match: /\b(apple|banana|bananas|blueberry|blueberries|lettuce|onion|tomato|avocado|pepper|potato|orange|grape)\b/i,
+    match: /\b(apple|banana|bananas|blueberry|blueberries|lettuce|onion|tomato|avocado|pepper|potato|orange|grape)(?:e?s)?\b/i,
     category: "produce",
   },
-  { match: /\b(milk|cheese|yogurt|butter|cream|egg)\b/i, category: "dairy" },
-  { match: /\b(chicken|beef|pork|fish|salmon|turkey|sausage)\b/i, category: "meat" },
-  { match: /\b(rice|pasta|flour|sugar|oil|coffee|tea|cereal|bread crumbs)\b/i, category: "pantry" },
-  { match: /\b(ice cream|frozen|pizza)\b/i, category: "frozen" },
-  { match: /\b(bread|bagel|bun|croissant|muffin)\b/i, category: "bakery" },
-  { match: /\b(soap|shampoo|detergent|refill|trash bag|paper towel|toilet paper)\b/i, category: "household" },
-  { match: /\b(toothpaste|vitamin|painkiller|bandage|medicine)\b/i, category: "pharmacy" },
+  { match: /\b(milk|cheese|yogurt|butter|cream|egg)(?:e?s)?\b/i, category: "dairy" },
+  { match: /\b(chicken|beef|pork|fish|salmon|turkey|sausage)(?:e?s)?\b/i, category: "meat" },
+  { match: /\b(rice|pasta|flour|sugar|oil|coffee|tea|cereal|bread crumbs)(?:e?s)?\b/i, category: "pantry" },
+  { match: /\b(ice cream|frozen|pizza)(?:e?s)?\b/i, category: "frozen" },
+  { match: /\b(bread|bagel|bun|croissant|muffin)(?:e?s)?\b/i, category: "bakery" },
+  { match: /\b(soap|shampoo|detergent|refill|trash bag|paper towel|toilet paper)(?:e?s)?\b/i, category: "household" },
+  { match: /\b(toothpaste|vitamin|painkiller|bandage|medicine)(?:e?s)?\b/i, category: "pharmacy" },
 ];
 
 export function normalizeItemName(name: string): string {

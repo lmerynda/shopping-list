@@ -11,7 +11,7 @@ class CategoriesTest {
 
     @Test
     fun fixtureIsTheGeneratedOne() {
-        assertEquals(64, fixture.length())
+        assertEquals(70, fixture.length())
     }
 
     @Test

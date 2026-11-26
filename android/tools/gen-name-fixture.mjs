@@ -11,7 +11,7 @@ const names = [
   'Bread crumbs', 'bread', 'Ice cream', 'ice-cream', 'Frozen pizza', 'Pizza', 'Toilet paper', 'Trash bags', 'trash bag',
   'Paper towels', 'Toothpaste', 'Vitamin D', 'Peanut butter', 'Butterfly', 'Eggs', 'egg', 'Teabags', 'tea', 'Olive oil',
   'Salmon fillet', 'Chicken_breast', 'chicken2', 'Apple juice', 'Grapes', 'grape', 'Potatoes', 'potato', 'Detergent',
-  'Medicine', 'Bandages', 'Croissant', 'Muffin', 'Bagel', 'Bun', 'Rice', 'Coffee', 'Garlic', 'Spinach',
+  'Medicine', 'Bandages', 'Apples', 'Tomatoes', 'Vitamins', 'Eggshell paint', 'Onions', 'Sausages', 'Croissant', 'Muffin', 'Bagel', 'Bun', 'Rice', 'Coffee', 'Garlic', 'Spinach',
   ' Milk ', 'milk and　eggs', '﻿soap', 'x'.repeat(121),
 ];
 

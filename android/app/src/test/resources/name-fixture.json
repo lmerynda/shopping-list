@@ -147,7 +147,7 @@
   {
     "name": "Trash bags",
     "normalized": "trash bags",
-    "category": "other"
+    "category": "household"
   },
   {
     "name": "trash bag",
@@ -157,7 +157,7 @@
   {
     "name": "Paper towels",
     "normalized": "paper towels",
-    "category": "other"
+    "category": "household"
   },
   {
     "name": "Toothpaste",
@@ -182,7 +182,7 @@
   {
     "name": "Eggs",
     "normalized": "eggs",
-    "category": "other"
+    "category": "dairy"
   },
   {
     "name": "egg",
@@ -227,7 +227,7 @@
   {
     "name": "Grapes",
     "normalized": "grapes",
-    "category": "other"
+    "category": "produce"
   },
   {
     "name": "grape",
@@ -237,7 +237,7 @@
   {
     "name": "Potatoes",
     "normalized": "potatoes",
-    "category": "other"
+    "category": "produce"
   },
   {
     "name": "potato",
@@ -257,7 +257,37 @@
   {
     "name": "Bandages",
     "normalized": "bandages",
+    "category": "pharmacy"
+  },
+  {
+    "name": "Apples",
+    "normalized": "apples",
+    "category": "produce"
+  },
+  {
+    "name": "Tomatoes",
+    "normalized": "tomatoes",
+    "category": "produce"
+  },
+  {
+    "name": "Vitamins",
+    "normalized": "vitamins",
+    "category": "pharmacy"
+  },
+  {
+    "name": "Eggshell paint",
+    "normalized": "eggshell paint",
     "category": "other"
+  },
+  {
+    "name": "Onions",
+    "normalized": "onions",
+    "category": "produce"
+  },
+  {
+    "name": "Sausages",
+    "normalized": "sausages",
+    "category": "meat"
   },
   {
     "name": "Croissant",

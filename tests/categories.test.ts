@@ -13,6 +13,17 @@ describe("categories", () => {
     expect(inferDefaultCategory("Blueberries")).toBe("produce");
   });
 
+  test("matches plural item names, as the catalog spells them", () => {
+    expect(inferDefaultCategory("Eggs")).toBe("dairy");
+    expect(inferDefaultCategory("Apples")).toBe("produce");
+    expect(inferDefaultCategory("Potatoes")).toBe("produce");
+    expect(inferDefaultCategory("Tomatoes")).toBe("produce");
+    expect(inferDefaultCategory("Trash bags")).toBe("household");
+    expect(inferDefaultCategory("Vitamins")).toBe("pharmacy");
+    expect(inferDefaultCategory("Butterfly")).toBe("other");
+    expect(inferDefaultCategory("Eggshell paint")).toBe("other");
+  });
+
   test("sorts by category and then time", () => {
     const ordered = sortCategories(
       [

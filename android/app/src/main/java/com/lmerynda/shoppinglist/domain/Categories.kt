@@ -22,7 +22,7 @@ val DEFAULT_CATEGORY_ORDER: Map<String, Int> = DEFAULT_CATEGORIES.associate { it
 
 // JavaScript's `\b` is ASCII-only, while Android's ICU regex treats letters such as "ą" as word characters.
 // Explicit ASCII lookarounds keep "ąmilk" behaving like the TypeScript.
-private fun words(alternatives: String) = Regex("(?<![A-Za-z0-9_])($alternatives)(?![A-Za-z0-9_])", RegexOption.IGNORE_CASE)
+private fun words(alternatives: String) = Regex("(?<![A-Za-z0-9_])($alternatives)(?:e?s)?(?![A-Za-z0-9_])", RegexOption.IGNORE_CASE)
 
 private val KEYWORD_MAP: List<Pair<Regex, String>> = listOf(
     words("apple|banana|bananas|blueberry|blueberries|lettuce|onion|tomato|avocado|pepper|potato|orange|grape") to "produce",
