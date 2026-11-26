@@ -1,6 +1,7 @@
 package com.lmerynda.shoppinglist.db
 
 import androidx.room.withTransaction
+import com.lmerynda.shoppinglist.domain.DictionaryEntry
 import com.lmerynda.shoppinglist.domain.HistoryRow
 import com.lmerynda.shoppinglist.domain.inferDefaultCategory
 import com.lmerynda.shoppinglist.domain.isoTimestamp
@@ -42,6 +43,9 @@ class Repository(
     val listSummaries: Flow<List<ListSummary>> = dao.observeListSummaries()
     val history: Flow<List<HistoryRow>> = dao.observeHistory().map { rows ->
         rows.map { HistoryRow(it.listId, it.name, it.normalizedName, it.updatedAt) }
+    }
+    val dictionary: Flow<List<DictionaryEntry>> = dao.observeItemHistory().map { entries ->
+        entries.map { DictionaryEntry(it.displayName, it.normalizedName, it.useCount, it.lastUsedAt) }
     }
     val accountUserId: Flow<Long?> = dao.observeKv(Kv.USER_ID).map { it?.toLongOrNull() }
     val displayName: Flow<String?> = dao.observeKv(Kv.DISPLAY_NAME)
@@ -89,6 +93,7 @@ class Repository(
 
     /**
      * Adds an item unless an active item with the same normalized name is already on the list (the server's rule).
+     * Either way the name goes into the dictionary, as the server's `addListItem` records history before that check.
      * Returns the new item's id, or null when nothing was added.
      */
     suspend fun addItem(listId: String, name: String): String? {
@@ -96,8 +101,11 @@ class Repository(
         val normalized = normalizeItemName(trimmed)
         val id = db.withTransaction {
             val list = dao.list(listId)
-            if (list == null || list.deleted || dao.activeCount(listId, normalized) > 0) return@withTransaction null
+            if (list == null || list.deleted) return@withTransaction null
             val timestamp = isoTimestamp(now())
+            val known = dao.itemHistory(normalized)
+            dao.upsertItemHistory(ItemHistoryEntity(normalized, trimmed, (known?.useCount ?: 0) + 1, timestamp))
+            if (dao.activeCount(listId, normalized) > 0) return@withTransaction null
             val id = newId()
             dao.insertItem(
                 ItemEntity(

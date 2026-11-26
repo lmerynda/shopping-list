@@ -1,6 +1,7 @@
 package com.lmerynda.shoppinglist.db
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -47,6 +48,19 @@ data class ItemEntity(
         const val COMPLETED = "completed"
     }
 }
+
+/**
+ * The account's item dictionary, the device's copy of the server's `user_item_history`: every name ever added, with how
+ * often and when. It outlives the lists and items it came from (a deleted list's names are still suggested) and is
+ * cleared only with the account, at sign-out.
+ */
+@Entity(tableName = "item_history")
+data class ItemHistoryEntity(
+    @PrimaryKey val normalizedName: String,
+    val displayName: String,
+    val useCount: Int,
+    val lastUsedAt: String,
+)
 
 @Entity(tableName = "kv")
 data class KvEntity(@PrimaryKey val key: String, val value: String)
@@ -114,6 +128,18 @@ interface ShoppingDao {
     )
     fun observeHistory(): Flow<List<HistoryRowRecord>>
 
+    @Query("SELECT * FROM item_history")
+    fun observeItemHistory(): Flow<List<ItemHistoryEntity>>
+
+    @Query("SELECT * FROM item_history WHERE normalizedName = :normalizedName")
+    suspend fun itemHistory(normalizedName: String): ItemHistoryEntity?
+
+    @Upsert
+    suspend fun upsertItemHistory(entry: ItemHistoryEntity)
+
+    @Query("DELETE FROM item_history")
+    suspend fun deleteAllItemHistory()
+
     @Query("SELECT * FROM lists WHERE id = :id")
     suspend fun list(id: String): ListEntity?
 
@@ -179,7 +205,12 @@ interface ShoppingDao {
     suspend fun deleteKvExcept(keep: String)
 }
 
-@Database(entities = [ListEntity::class, ItemEntity::class, KvEntity::class], version = 1, exportSchema = true)
+@Database(
+    entities = [ListEntity::class, ItemEntity::class, KvEntity::class, ItemHistoryEntity::class],
+    version = 2,
+    exportSchema = true,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): ShoppingDao
 

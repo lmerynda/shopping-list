@@ -16,17 +16,26 @@ enum class SuggestionSource(val score: Int) { USER(300), LIST(200), CATALOG(100)
 
 data class Suggestion(val name: String, val normalizedName: String, val source: SuggestionSource)
 
+/** One entry of the account's item dictionary (the server's `user_item_history`). */
+data class DictionaryEntry(val name: String, val normalizedName: String, val useCount: Int, val lastUsedAt: String)
+
 /** One non-deleted item row of a non-deleted list, as the suggestion ranking needs it. */
 data class HistoryRow(val listId: String, val name: String, val normalizedName: String, val updatedAt: String)
 
 const val SUGGESTION_LIMIT = 8
 
 /**
- * The server's `getItemSuggestions` scoring, computed from the device's own rows instead of the server's history
- * tables: a name used in the current list is a "list" candidate, a name used only in other lists a "user" one,
- * plus the fixed catalog. Empty query matches everything; otherwise a candidate must start with the query.
+ * The server's `getItemSuggestions` scoring, on the device: the dictionary (every name ever added, like
+ * `user_item_history`) is a "user" candidate; a name on the current list is a "list" one, on another list a "user"
+ * one; plus the fixed catalog. Each name keeps its best score. Empty query matches everything; otherwise a candidate
+ * must start with the query.
  */
-fun rankSuggestions(query: String, currentListId: String, rows: List<HistoryRow>): List<Suggestion> {
+fun rankSuggestions(
+    query: String,
+    currentListId: String,
+    rows: List<HistoryRow>,
+    dictionary: List<DictionaryEntry>,
+): List<Suggestion> {
     val normalizedQuery = normalizeItemName(query)
     val scored = HashMap<String, Pair<Suggestion, Double>>()
 
@@ -44,6 +53,9 @@ fun rankSuggestions(query: String, currentListId: String, rows: List<HistoryRow>
         val latest = group.maxBy { parseIsoMillis(it.updatedAt) }
         val source = if (group.any { it.listId == currentListId }) SuggestionSource.LIST else SuggestionSource.USER
         add(Suggestion(latest.name, normalizedName, source), group.size, latest.updatedAt)
+    }
+    for (entry in dictionary) {
+        add(Suggestion(entry.name, entry.normalizedName, SuggestionSource.USER), entry.useCount, entry.lastUsedAt)
     }
     for (name in CATALOG_NAMES) add(Suggestion(name, normalizeItemName(name), SuggestionSource.CATALOG), 1, null)
 

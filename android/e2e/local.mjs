@@ -3,7 +3,7 @@
 //   ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/local.mjs
 import assert from 'node:assert/strict';
 import {
-  adb, installApp, control, controls, dropApiTunnel, launch, nodes, pkg, screenText, shot, sleep, tap, typeText, waitFor, waitForControl, waitForGone,
+  adb, clearText, installApp, control, controls, dropApiTunnel, launch, nodes, pkg, screenText, shot, sleep, tap, typeText, waitFor, waitForControl, waitForGone,
 } from './device.mjs';
 
 const step = label => console.log(`- ${label}`);
@@ -70,9 +70,10 @@ tap('suggestion_Eggs');
 await waitForControl('item_Eggs');
 ns = await waitFor('composer cleared', n => textOf('add_item_field', n) === '');
 assert.equal(textOf('subtitle', ns), '3 items left');
-// Empty query: the list's own items rank first and the chip row is scrolled back to the start.
+// Empty query: the names added so far rank first and the chip row is scrolled back to the start. The dictionary keeps
+// the last spelling typed, so "milk" (added second) is how Milk is suggested, as the server's history does.
 const chips = ns.filter(n => n.id.startsWith('suggestion_')).map(n => n.id);
-assert.deepEqual(chips.slice(0, 3).sort(), ['suggestion_Bananas', 'suggestion_Eggs', 'suggestion_Milk']);
+assert.deepEqual(chips.slice(0, 3).sort(), ['suggestion_Bananas', 'suggestion_Eggs', 'suggestion_milk']);
 // Category order: Bananas (produce) before Milk and Eggs (dairy, by creation time).
 const order = ns.filter(n => /^item_/.test(n.id)).map(n => n.id);
 assert.deepEqual(order, ['item_Bananas', 'item_Milk', 'item_Eggs']);
@@ -105,13 +106,15 @@ ns = await waitFor('Weekend row', n => screenText(n).includes('Private list · 1
 assert.equal(textOf('subtitle', ns), '2 items to buy');
 shot('08-home');
 
-step('create a second list and delete it through the menu');
+step('create a second list with an item of its own, and delete it through the menu');
 tap('new_list');
 await waitForControl('list_name');
 await typeText('list_name', 'Temp');
 tap('create_list');
 await waitForControl('list_row_Temp'); // the only-list auto-open happens once per app start, so home stays
 await openList('Temp');
+await addByTyping('Kumquats'); // not in the catalog, and on no other list
+await waitForControl('item_Kumquats');
 tap('menu');
 await waitForControl('delete_list');
 shot('09-menu');
@@ -122,6 +125,15 @@ assert.ok(screenText(ns).includes('This list and every item in it will be perman
 shot('10-confirm-delete');
 tap('confirm_delete');
 await waitFor('home without Temp', n => textOf('title', n) === 'Groceries' && !control('list_row_Temp', n) && !!control('list_row_Weekend', n));
+
+step("the deleted list's item is still suggested: every added name stays in the dictionary");
+await openList('Weekend');
+await typeText('add_item_field', 'Kum');
+ns = await waitForControl('suggestion_Kumquats');
+assert.deepEqual(ns.filter(n => n.id.startsWith('suggestion_')).map(n => n.id), ['suggestion_Kumquats']);
+shot('10b-dictionary-after-delete');
+await clearText('add_item_field');
+await goHome();
 
 step('settings: not signed in, sign-in placeholder, theme toggle');
 // Until a theme is chosen the app follows the device's dark mode (the phone runs dark, the emulator light).

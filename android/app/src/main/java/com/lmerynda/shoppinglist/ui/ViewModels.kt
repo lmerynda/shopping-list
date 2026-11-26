@@ -105,7 +105,8 @@ class ListViewModel(private val repository: Repository, private val listId: Stri
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ListState.Loading)
 
-    val suggestions: StateFlow<List<Suggestion>> = combine(query, repository.history) { q, rows -> rankSuggestions(q, listId, rows) }
+    val suggestions: StateFlow<List<Suggestion>> =
+        combine(query, repository.history, repository.dictionary) { q, rows, dictionary -> rankSuggestions(q, listId, rows, dictionary) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Adds the item and clears the composer, as the PWA does (a duplicate is silently ignored). */

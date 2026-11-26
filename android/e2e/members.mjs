@@ -41,10 +41,10 @@ async function serverEventually(label, check, ms = 20000) {
 }
 
 /**
- * Lists and items the app still has to push, read from a copy of its Room database (debug builds allow run-as).
- * A retail phone has no sqlite3 binary (the e2e failed on one, 2026-11-26), so the files are copied off and queried here.
+ * Runs a query on a copy of the app's Room database (debug builds allow run-as). A retail phone has no sqlite3 binary
+ * (the e2e failed on one, 2026-11-26), so the files are copied off and queried here.
  */
-function dirtyRows() {
+function queryAppDb(sql) {
   const dir = mkdtempSync(path.join(tmpdir(), 'shopping-db-'));
   try {
     const files = adb('shell', 'run-as', pkg, 'ls', 'databases').split(/\s+/).filter(f => /^shopping\.db(-wal|-shm)?$/.test(f));
@@ -54,8 +54,7 @@ function dirtyRows() {
     }
     const db = new DatabaseSync(path.join(dir, 'shopping.db'));
     try {
-      return db.prepare("SELECT 'list' AS kind, name FROM lists WHERE dirty = 1 UNION ALL SELECT 'item', name FROM items WHERE dirty = 1")
-        .all().map(row => `${row.kind}|${row.name}`);
+      return db.prepare(sql).all();
     } finally {
       db.close();
     }
@@ -63,6 +62,10 @@ function dirtyRows() {
     rmSync(dir, {recursive: true, force: true});
   }
 }
+
+/** Lists and items the app still has to push. */
+const dirtyRows = () => queryAppDb("SELECT 'list' AS kind, name FROM lists WHERE dirty = 1 UNION ALL SELECT 'item', name FROM items WHERE dirty = 1")
+  .map(row => `${row.kind}|${row.name}`);
 
 async function openList(name) {
   await waitForControl(`list_row_${name}`);
@@ -243,7 +246,7 @@ step('once synced, nothing is left unsynced on the device');
 console.log(`  dirty right after the delete: ${JSON.stringify(dirtyRows())}`);
 await serverEventually('no dirty rows', async () => assert.deepEqual(dirtyRows(), []), 10000);
 
-step('sign out with an unsynced offline edit asks first: cancel keeps it, confirm clears the device');
+step('sign out with an unsynced offline edit asks first: cancel keeps it, confirm clears the device and the dictionary');
 dropApiTunnel();
 await openList('Groceries');
 await typeText('add_item_field', 'Offline only');
@@ -251,6 +254,7 @@ tap('add_item_submit');
 await waitFor('composer cleared', n => textOf('add_item_field', n) === '');
 adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); // keyboard
 await waitForControl('item_Offline only');
+assert.ok(queryAppDb('SELECT displayName FROM item_history').some(row => row.displayName === 'Offline only'), 'added names enter the dictionary');
 await goHome();
 tap('settings');
 await waitForControl('sign_out');
@@ -265,6 +269,8 @@ tap('sign_out');
 await waitForControl('confirm_sign_out');
 tap('confirm_sign_out');
 await waitFor('signed out to an empty home', n => n.some(x => x.text === 'No lists yet'), 10000);
+// The item dictionary belongs to the account and goes with it ("Offline only" was in it a moment ago).
+assert.deepEqual(queryAppDb('SELECT displayName FROM item_history'), [], 'sign-out empties the dictionary');
 adb('reverse', 'tcp:4000', 'tcp:4000');
 
 console.log('members e2e passed');

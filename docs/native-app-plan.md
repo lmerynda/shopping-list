@@ -14,7 +14,7 @@ Decided 2026-11-25 (see `CLAUDE.md`): Android only, Kotlin + Jetpack Compose lik
 | Settings: account, dark theme, default sharing emails, sign out | Same. Default sharing needs an account; edits made offline are queued. |
 | Live updates while a list is open | Live updates for every list the account can see (home counts too) |
 
-Item suggestions: the PWA asks the server, which ranks the user's history, the list's history and a fixed catalog. The app ranks the same catalog plus every item name in its local database, with the same scoring weights (list beats catalog, use count, recency, prefix and exact-match bonuses). It works offline; the one loss is history from lists that were deleted.
+Item suggestions: the PWA asks the server, which ranks the user's history, the list's history and a fixed catalog. The app ranks the same catalog, the names on its lists, and its own item dictionary (`item_history`, the device copy of `user_item_history`: every added name with its use count and last use, kept when its list is deleted and cleared at sign-out), with the same scoring weights (user beats list beats catalog, use count, recency, prefix and exact-match bonuses). It works offline. History built in the PWA or on another device is not on the device.
 
 ## Android architecture
 

@@ -280,6 +280,7 @@ class SyncEngine(
     private suspend fun clearAccountData() {
         dao.deleteAllItems()
         dao.deleteAllLists()
+        dao.deleteAllItemHistory()
         dao.deleteKvExcept(Kv.THEME)
     }
 
