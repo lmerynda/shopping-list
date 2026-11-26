@@ -33,6 +33,16 @@ private val Light = lightColorScheme(
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFFDAD6),
     onErrorContainer = Color(0xFF410002),
+    // Roles Material would otherwise fill with its purple baseline (snackbars use the inverse ones).
+    secondary = Color(0xFF4F6354),
+    onSecondary = Color(0xFFFFFFFF),
+    tertiary = Color(0xFF3B6470),
+    onTertiary = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFFDCE5DC),
+    inverseSurface = Color(0xFF2E312E),
+    inverseOnSurface = Color(0xFFEFF1ED),
+    inversePrimary = Color(0xFF9BD5AD),
+    surfaceTint = Color(0xFF356A4D),
 )
 
 private val Dark = darkColorScheme(
@@ -59,6 +69,15 @@ private val Dark = darkColorScheme(
     onError = Color(0xFF690005),
     errorContainer = Color(0xFF93000A),
     onErrorContainer = Color(0xFFFFDAD6),
+    secondary = Color(0xFFB6CCB9),
+    onSecondary = Color(0xFF213527),
+    tertiary = Color(0xFFA3CDDA),
+    onTertiary = Color(0xFF033640),
+    surfaceVariant = Color(0xFF414942),
+    inverseSurface = Color(0xFFE1E3DF),
+    inverseOnSurface = Color(0xFF2E312E),
+    inversePrimary = Color(0xFF356A4D),
+    surfaceTint = Color(0xFF9BD5AD),
 )
 
 /**

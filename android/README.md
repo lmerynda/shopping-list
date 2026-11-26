@@ -60,14 +60,15 @@ The emulator registers with every adb server on the PC. Another project's harnes
   - sign-out clears the device.
 - Members e2e, also on the local stack: `ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/members.mjs`. It checks:
   - the new-list dialog refuses blank and 81-character names and takes 80;
-  - sign-in refuses an implausible email, shows the wrong-code error, and "Change email" starts the next code empty;
+  - sign-in refuses an implausible email, shows the wrong-code error at the code field, and both "Send a new code" and "Change email" start the next code empty;
   - default sharing refuses implausible emails, keeps one row per address whatever the case, and syncs a removal;
   - someone else's shared list appears live, with non-ASCII names intact and creation order kept within a category ("Item 2", "Item 10", "Item 1");
-  - a member has no "Delete list";
+  - a member has no list menu (deleting is the only list action, and only the owner may);
   - check-offs and re-adds travel both ways live;
   - item names refuse blank and 121 characters, and 120 syncs in full;
   - the partner's delete removes the list from the member's screen, leaving no unsynced rows;
-  - sign-out asks first only when an edit hasn't synced; Cancel keeps the account; signing out empties the item dictionary.
+  - sign-out always asks; with an unsynced edit it says what will be lost and offers "Sign out anyway"; Cancel keeps the account; signing out empties the item dictionary;
+  - signing in again in the same app run stays on the sign-in screen.
 - Everything above in one go, local stack running: `ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 npm run test:android`.
 
 Typing goes through `adb shell input text`, which drops characters from long strings, so `typeText` sends 8 characters at a time and checks each piece. Compose fields ignore `KEYCODE_MOVE_END`, so `clearText` deletes in both directions. uiautomator lists only what is on screen, so the tests close the keyboard before looking for rows it covers.
