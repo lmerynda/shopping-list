@@ -84,6 +84,8 @@ object Kv {
     /** Default sharing emails, a JSON array; `SHARES_DIRTY` = "1" while an offline edit waits to be sent. */
     const val SHARE_EMAILS = "shareEmails"
     const val SHARES_DIRTY = "sharesDirty"
+    /** A random id this install sends with each push, so the server can tell this device's retries apart. */
+    const val DEVICE_ID = "deviceId"
     /** "1" when the server refused the last sharing edit: Settings says so; lists and items keep syncing. */
     const val SHARES_REJECTED = "sharesRejected"
     /** "1" when the server refused the token: data stays, sync waits for the same account to sign in again. */

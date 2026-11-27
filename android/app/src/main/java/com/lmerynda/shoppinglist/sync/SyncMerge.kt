@@ -43,7 +43,7 @@ fun RemoteItem.toEntity(localRev: Long) = ItemEntity(
 fun ListEntity.toPush() =
     PushList(id, name, createdAt, deleted, SyncEngine.parseEmails(sharedWith).filter(::isPlausibleEmail).take(MAX_SHARE_EMAILS))
 
-fun ItemEntity.toPush() = PushItem(id, listId, name, status, createdAt, updatedAt, completedAt)
+fun ItemEntity.toPush() = PushItem(id, listId, name, status, createdAt, updatedAt, completedAt, rev = localRev)
 
 /** Default sharing emails the way the server stores them: trimmed, lower-case, unique, sorted. */
 fun normalizeShareEmails(emails: List<String>): List<String> =

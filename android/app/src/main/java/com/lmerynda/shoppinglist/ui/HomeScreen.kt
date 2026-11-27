@@ -69,7 +69,8 @@ fun HomeScreen(
     onOpenList: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onSignIn: () -> Unit,
-    onCreateList: (String) -> Unit,
+    sharingChecked: Boolean,
+    onCreateList: (name: String, shareEmails: List<String>) -> Unit,
     onNewListOpened: () -> Unit,
 ) {
     var creating by rememberSaveable { mutableStateOf(false) }
@@ -129,14 +130,20 @@ fun HomeScreen(
         ) { data -> Snackbar(data, shape = RoundedCornerShape(16.dp)) }
     }
     if (creating) {
+        val audience = if (state.accountUserId != null) state.shareEmails else emptyList()
         CreateListDialog(
             sharing = when {
+                !sharingChecked -> "Checking who will see it…"
                 state.accountUserId == null -> "Kept on this phone. Sign in to share lists."
-                else -> sharedWithLabel(state.shareEmails) ?: "Only you will see it."
+                audience.isEmpty() -> "Only you will see it."
+                // Everyone by name: a count would hide who a substitution added or removed.
+                else -> "Shared with ${audience.joinToString(", ")}"
             },
-            shared = state.accountUserId != null && state.shareEmails.isNotEmpty(),
+            shared = sharingChecked && audience.isNotEmpty(),
+            ready = sharingChecked,
             onDismiss = { creating = false },
-            onCreate = { name -> creating = false; onCreateList(name) },
+            // Exactly the people the dialog named when Create was tapped.
+            onCreate = { name -> creating = false; onCreateList(name, audience) },
         )
     }
 }
@@ -208,7 +215,8 @@ private fun ListRow(list: ListSummary, accountUserId: Long?, onClick: () -> Unit
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        TonalIcon(if (shared) AppIcons.Group else AppIcons.ListIcon)
+        // Group whenever other people see the list: theirs shared with me, or mine shared with them.
+        TonalIcon(if (shared || SyncEngine.parseEmails(list.sharedWith).isNotEmpty()) AppIcons.Group else AppIcons.ListIcon)
         Column(Modifier.weight(1f)) {
             Text(list.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
@@ -222,9 +230,10 @@ private fun ListRow(list: ListSummary, accountUserId: Long?, onClick: () -> Unit
 }
 
 @Composable
-private fun CreateListDialog(sharing: String, shared: Boolean, onDismiss: () -> Unit, onCreate: (String) -> Unit) {
+private fun CreateListDialog(sharing: String, shared: Boolean, ready: Boolean, onDismiss: () -> Unit, onCreate: (String) -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
-    val valid = validListName(name) != null
+    // Typing goes on while the audience is checked; Create waits for it.
+    val valid = validListName(name) != null && ready
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     AlertDialog(

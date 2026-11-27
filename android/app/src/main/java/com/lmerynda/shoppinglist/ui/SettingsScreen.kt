@@ -49,6 +49,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -130,7 +135,7 @@ fun SettingsScreen(
             }
             if (state.accountUserId != null) {
                 SettingsGroup("Default sharing") {
-                    DefaultSharing(state.shareEmails, state.sharesRejected, onShareEmailsChange)
+                    DefaultSharing(state.shareEmails, state.sharesRejected, state.sessionLost, onShareEmailsChange)
                 }
                 OutlinedButton(
                     onClick = { confirmSignOut = true },
@@ -208,13 +213,18 @@ private fun AccountRow(initial: String?, title: String, detail: String?) {
 }
 
 @Composable
-private fun DefaultSharing(emails: List<String>, rejected: Boolean, onChange: (List<String>) -> Unit) {
+private fun DefaultSharing(emails: List<String>, rejected: Boolean, sessionLost: Boolean, onChange: (List<String>) -> Unit) {
     val full = emails.size >= MAX_SHARE_EMAILS
     // A format error shows only after trying to add or leaving the field, not while the address is being typed.
     var attempted by rememberSaveable { mutableStateOf(false) }
     var draft by rememberSaveable { mutableStateOf("") }
     val duplicate = normalizeShareEmails(listOf(draft)).firstOrNull() in emails
     val addable = isPlausibleEmail(draft) && !full && !duplicate
+    val tappable = draft.isNotBlank() && !full && !duplicate
+    val scope = rememberCoroutineScope()
+    val bringIntoView = remember { BringIntoViewRequester() }
+    // Keep the field, its message and the first address above the keyboard.
+    val reveal: () -> Unit = { scope.launch { delay(250); bringIntoView.bringIntoView() } }
     Text(
         "Lists you create from now on are shared with these people. Lists you already have don't change.",
         style = MaterialTheme.typography.bodyMedium,
@@ -235,6 +245,7 @@ private fun DefaultSharing(emails: List<String>, rejected: Boolean, onChange: (L
             } else if (draft.isNotBlank()) {
                 attempted = true
             }
+            reveal()
         }
         OutlinedTextField(
             value = draft,
@@ -252,13 +263,22 @@ private fun DefaultSharing(emails: List<String>, rejected: Boolean, onChange: (L
             },
             modifier = Modifier
                 .weight(1f)
-                .onFocusChanged { if (!it.isFocused && draft.isNotBlank()) attempted = true }
+                .onFocusChanged {
+                    if (it.isFocused) reveal() else if (draft.isNotBlank()) attempted = true
+                }
                 .testTag("share_email"),
         )
         // The field's floating label sits above its box; the top padding centres the button on the box itself.
-        Button(onClick = add, enabled = addable, modifier = Modifier.padding(top = 8.dp).defaultMinSize(minHeight = 52.dp).testTag("add_share_email")) {
+        Button(onClick = add, enabled = tappable, modifier = Modifier.padding(top = 8.dp).defaultMinSize(minHeight = 52.dp).testTag("add_share_email")) {
             Text("Add")
         }
+    }
+    if (sessionLost) {
+        Text(
+            "Changes here are saved when you sign in again.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp),
+        )
     }
     if (full) {
         Text(
@@ -274,7 +294,7 @@ private fun DefaultSharing(emails: List<String>, rejected: Boolean, onChange: (L
             modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }.testTag("shares_rejected"),
         )
     }
-    Column(Modifier.padding(top = 8.dp, bottom = 12.dp)) {
+    Column(Modifier.padding(top = 8.dp, bottom = 12.dp).bringIntoViewRequester(bringIntoView)) {
         if (emails.isEmpty()) {
             Text(
                 "No one yet: new lists stay private.",

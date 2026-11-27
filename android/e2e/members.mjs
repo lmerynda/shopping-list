@@ -151,13 +151,19 @@ step('settings: account name, share email validation, duplicates and mixed case,
 tap('settings');
 ns = await waitForControl('share_email');
 assert.equal(textOf('account_name', ns), 'Me');
-await typeText('share_email', 'nope@');
-assert.equal(control('add_share_email').enabled, false, 'implausible share email');
-await clearText('share_email');
+// A malformed address isn't added; tapping Add says why (quietly while typing, before that).
+const refusesAddress = async address => {
+  await typeText('share_email', address);
+  assert.ok(!screenText().includes('Enter a full email address'), 'no error while typing');
+  tap('add_share_email');
+  adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); // the keyboard covers the message under the field
+  await waitFor(`the hint for ${address}`, n => screenText(n).includes('Enter a full email address, like ana@example.com'));
+  assert.equal(control(`remove_${address}`), undefined, `${address} was not added`);
+  await clearText('share_email');
+};
+await refusesAddress('nope@');
 // The server's rule: a one-letter top-level domain is refused here too, so it never stalls sync.
-await typeText('share_email', 'ana@example.c');
-assert.equal(control('add_share_email').enabled, false, 'an address the server would refuse');
-await clearText('share_email');
+await refusesAddress('ana@example.c');
 await typeText('share_email', partnerEmail);
 tap('add_share_email');
 await waitForControl(`remove_${partnerEmail}`);

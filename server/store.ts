@@ -495,13 +495,13 @@ export class AppStore {
         }
         await this.insertItemRow(db, {
           id: itemId, listId, name: trimmed, status: "active", createdAt: timestamp, updatedAt: timestamp, completedAt: null,
-          deletedAt: timestamp, mergedInto: existing.id, clientUpdatedAt: null,
+          deletedAt: timestamp, mergedInto: existing.id,
         });
         return existing.id;
       }
       await this.insertItemRow(db, {
         id: itemId, listId, name: trimmed, status: "active", createdAt: timestamp, updatedAt: timestamp, completedAt: null,
-        deletedAt: null, mergedInto: null, clientUpdatedAt: null,
+        deletedAt: null, mergedInto: null,
       });
       return itemId;
     });
@@ -527,19 +527,17 @@ export class AppStore {
     row: {
       id: string; listId: string; name: string; status: "active" | "completed"; createdAt: string; updatedAt: string;
       completedAt: string | null; deletedAt: string | null; mergedInto: string | null;
-      /** The pushing device's own updatedAt; null for the PWA's adds, which carry no device time. */
-      clientUpdatedAt: string | null;
     },
   ) {
     await db.query(
       `
-        INSERT INTO items (id, list_id, name, normalized_name, category_key, status, created_at, updated_at, completed_at, deleted_at, merged_into, client_updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        INSERT INTO items (id, list_id, name, normalized_name, category_key, status, created_at, updated_at, completed_at, deleted_at, merged_into)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         ON CONFLICT (id) DO NOTHING
       `,
       [
         row.id, row.listId, row.name, normalizeItemName(row.name), this.resolveCategory(row.name), row.status, row.createdAt,
-        row.updatedAt, row.completedAt, row.deletedAt, row.mergedInto, row.clientUpdatedAt,
+        row.updatedAt, row.completedAt, row.deletedAt, row.mergedInto,
       ],
     );
   }
@@ -789,12 +787,13 @@ export class AppStore {
           }
           await this.insertItemRow(db, {
             id: item.id, listId: item.listId, name, status: item.status, createdAt: clamp(item.createdAt), updatedAt, completedAt,
-            deletedAt: same ? serverNow.toISOString() : null, mergedInto: same?.id ?? null, clientUpdatedAt: item.updatedAt,
+            deletedAt: same ? serverNow.toISOString() : null, mergedInto: same?.id ?? null,
           });
           await this.recordItemHistory(db, userId, item.listId, name, updatedAt);
           touched.add(item.listId);
-        } else if (await this.isReplay(db, item.id, item.updatedAt)) {
-          // The same edit again (a lost answer, a retry): nothing changes, whatever the device clock says.
+        } else if (await this.isReplay(db, item.id, push.deviceId, item.rev)) {
+          // An edit this device already sent (a lost answer, a retry): nothing changes, whoever edited the item since
+          // and whatever the device clock says.
         } else if (existing.deleted) {
           // An id that merged into another item: a newer edit under it (its device never heard of the merge) checks or
           // re-adds the surviving item (its name stays); an older edit changes nothing.
@@ -810,20 +809,19 @@ export class AppStore {
             ]);
             touched.add(item.listId);
           }
-          await db.query("UPDATE items SET client_updated_at = $2 WHERE id = $1", [item.id, item.updatedAt]);
         } else if (Date.parse(updatedAt) > Date.parse(existing.updatedAt)) {
           // Last edit wins, by edit time.
           await db.query(
             `
               UPDATE items
-              SET name = $2, normalized_name = $3, category_key = $4, status = $5, updated_at = $6, completed_at = $7,
-                  client_updated_at = $8
+              SET name = $2, normalized_name = $3, category_key = $4, status = $5, updated_at = $6, completed_at = $7
               WHERE id = $1
             `,
-            [item.id, name, normalized, this.resolveCategory(name), item.status, updatedAt, completedAt, item.updatedAt],
+            [item.id, name, normalized, this.resolveCategory(name), item.status, updatedAt, completedAt],
           );
           touched.add(item.listId);
         }
+        await this.recordPush(db, item.id, push.deviceId, item.rev);
         items.push((await this.syncItemRow(db, item.id))!);
       }
 
@@ -904,11 +902,20 @@ export class AppStore {
     return result.rows[0] ? mapSyncList(result.rows[0], viewerId) : null;
   }
 
-  /** Whether this device already sent exactly this edit of the item (its own updatedAt, before clamping). */
-  private async isReplay(db: Queryable, itemId: string, clientUpdatedAt: string) {
-    const row = await db.query<{ client_updated_at: Date | null }>("SELECT client_updated_at FROM items WHERE id = $1", [itemId]);
-    const last = row.rows[0]?.client_updated_at;
-    return last != null && last.getTime() === Date.parse(clientUpdatedAt);
+  /** Whether this device already sent this edit of the item, or a later one (item_pushes, migration 007). */
+  private async isReplay(db: Queryable, itemId: string, deviceId: string, rev: number) {
+    const row = await db.query<{ rev: string }>("SELECT rev FROM item_pushes WHERE item_id = $1 AND device_id = $2", [itemId, deviceId]);
+    return row.rows[0] !== undefined && rev <= Number(row.rows[0].rev);
+  }
+
+  private async recordPush(db: Queryable, itemId: string, deviceId: string, rev: number) {
+    await db.query(
+      `
+        INSERT INTO item_pushes (item_id, device_id, rev) VALUES ($1, $2, $3)
+        ON CONFLICT (item_id, device_id) DO UPDATE SET rev = GREATEST(item_pushes.rev, EXCLUDED.rev)
+      `,
+      [itemId, deviceId, rev],
+    );
   }
 
   private async syncItemRow(db: Queryable, itemId: string): Promise<SyncItem | null> {

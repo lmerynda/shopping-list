@@ -36,6 +36,8 @@ export const updateItemSchema = z.object({
 const isoTime = z.iso.datetime({ offset: true });
 
 export const syncPushSchema = z.object({
+  /** The pushing device (a random id it keeps); with each item's `rev` it identifies an edit, so retries are no-ops. */
+  deviceId: z.uuid(),
   lists: z
     .array(
       z.object({
@@ -59,6 +61,8 @@ export const syncPushSchema = z.object({
         createdAt: isoTime,
         updatedAt: isoTime,
         completedAt: isoTime.nullable(),
+        /** The device's revision of this item: higher for each local edit. */
+        rev: z.number().int().min(0),
       }),
     )
     .max(500),

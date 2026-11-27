@@ -50,6 +50,8 @@ data class PushItem(
     val createdAt: String,
     val updatedAt: String,
     val completedAt: String?,
+    /** This device's revision of the item (its localRev): with the device id it names the edit, so a retry is a no-op. */
+    val rev: Long,
 )
 
 data class PushAnswer(val lists: List<Answer<RemoteList>>, val items: List<Answer<RemoteItem>>)
@@ -83,8 +85,9 @@ class SyncApi(private val baseUrl: String, val http: OkHttpClient = defaultClien
         return answer.getJSONArray("emails").strings()
     }
 
-    fun push(token: String, lists: List<PushList>, items: List<PushItem>): PushAnswer {
+    fun push(token: String, deviceId: String, lists: List<PushList>, items: List<PushItem>): PushAnswer {
         val body = JSONObject()
+            .put("deviceId", deviceId)
             .put(
                 "lists",
                 JSONArray(
@@ -97,6 +100,7 @@ class SyncApi(private val baseUrl: String, val http: OkHttpClient = defaultClien
             .put("items", JSONArray(items.map {
                 JSONObject().put("id", it.id).put("listId", it.listId).put("name", it.name).put("status", it.status)
                     .put("createdAt", it.createdAt).put("updatedAt", it.updatedAt).put("completedAt", it.completedAt ?: JSONObject.NULL)
+                    .put("rev", it.rev)
             }))
         return parsePushAnswer(call("POST", "/api/sync/push", token, body))
     }

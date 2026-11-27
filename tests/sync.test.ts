@@ -8,13 +8,14 @@ import { freshDatabase } from "./pg";
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
+/** A push from a new device each time (a fresh deviceId), unless one is given; reuse the result to send it again. */
 function push(partial: Partial<SyncPush>): SyncPush {
-  return syncPushSchema.parse({ lists: [], items: [], ...partial });
+  return syncPushSchema.parse({ deviceId: randomUUID(), lists: [], items: [], ...partial });
 }
 
 function item(listId: string, name: string, overrides: Partial<SyncPush["items"][number]> = {}) {
   const at = minutesAgo(10);
-  return { id: randomUUID(), listId, name, status: "active" as const, createdAt: at, updatedAt: at, completedAt: null, ...overrides };
+  return { id: randomUUID(), listId, name, status: "active" as const, createdAt: at, updatedAt: at, completedAt: null, rev: 1, ...overrides };
 }
 
 describe("sync", () => {
@@ -286,19 +287,28 @@ describe("sync", () => {
     expect((await store.getChanges(wife, 0, 500)).lists.find((list) => list.id === listId)?.shareEmails).toEqual([]);
   });
 
-  test("an exact replay changes nothing even when the device clock runs ahead", async () => {
-    // The phone's clock is an hour fast: its edit is clamped to server time on arrival.
+  test("a retried edit changes nothing, whoever edited the item since and whatever the clock says", async () => {
+    // Phone A's clock is an hour fast: its edit is clamped to server time on arrival.
     const listId = await newList();
+    const phoneA = randomUUID();
+    const phoneB = randomUUID();
     const ahead = new Date(Date.now() + 60 * 60_000).toISOString();
-    const milk = item(listId, "Milk", { createdAt: minutesAgo(10), updatedAt: minutesAgo(10) });
-    await store.pushChanges(owner, push({ items: [milk] }));
-    const checkedAhead = { ...milk, status: "completed" as const, updatedAt: ahead, completedAt: ahead };
-    await store.pushChanges(owner, push({ items: [checkedAhead] }));
+    const milk = item(listId, "Milk", { createdAt: minutesAgo(10), updatedAt: minutesAgo(10), rev: 1 });
+    await store.pushChanges(owner, push({ deviceId: phoneA, items: [milk] }));
+    const check = push({ deviceId: phoneA, items: [{ ...milk, status: "completed", updatedAt: ahead, completedAt: ahead, rev: 2 }] });
+    await store.pushChanges(owner, check);
 
-    // A partner re-adds it, then the phone's answer was lost and it sends the same check again.
+    // The partner re-adds Milk on their phone (a native push, not the web); then A's answer was lost and it retries.
     await new Promise((resolve) => setTimeout(resolve, 20));
+    await store.pushChanges(wife, push({ deviceId: phoneB, items: [{ ...milk, status: "active", updatedAt: new Date(Date.now() + 2 * 60 * 60_000).toISOString(), rev: 1 }] }));
+    expect((await store.getListState(owner, listId)).activeItems.map((row) => row.id)).toEqual([milk.id]);
+    await store.pushChanges(owner, check);
+    expect((await store.getListState(owner, listId)).activeItems.map((row) => row.id)).toEqual([milk.id]);
+
+    // The web re-add path too.
+    await store.updateItem(owner, milk.id, { status: "completed" });
     await store.updateItem(wife, milk.id, { status: "active" });
-    await store.pushChanges(owner, push({ items: [checkedAhead] }));
+    await store.pushChanges(owner, check);
     expect((await store.getListState(owner, listId)).activeItems.map((row) => row.id)).toEqual([milk.id]);
   });
 
@@ -317,8 +327,15 @@ describe("sync", () => {
 
   test("the push schema enforces the boundaries", () => {
     const listId = randomUUID();
-    const ok = (body: unknown) => syncPushSchema.safeParse(body).success;
+    const device = randomUUID();
+    const ok = (body: object) => syncPushSchema.safeParse({ deviceId: device, ...body }).success;
     expect(ok({ lists: [], items: [] })).toBe(true);
+    // The device id and each item's revision identify an edit; both are required.
+    expect(syncPushSchema.safeParse({ lists: [], items: [] }).success).toBe(false);
+    expect(ok({ deviceId: "phone-1", lists: [], items: [] })).toBe(false);
+    expect(ok({ lists: [], items: [{ ...item(listId, "Milk"), rev: undefined }] })).toBe(false);
+    expect(ok({ lists: [], items: [item(listId, "Milk", { rev: -1 })] })).toBe(false);
+    expect(ok({ lists: [], items: [item(listId, "Milk", { rev: 1.5 })] })).toBe(false);
     expect(ok({ lists: [] })).toBe(false);
     expect(ok({ lists: [], items: [item(listId, "x".repeat(120))] })).toBe(true);
     expect(ok({ lists: [], items: [item(listId, "x".repeat(121))] })).toBe(false);

@@ -185,6 +185,11 @@ class SyncEngine(
 
     @Volatile private var sharesFetchedAt = 0L
 
+    /** This install's device id, made on first use (sign-out clears it with the rest; a new one is fine). */
+    private suspend fun deviceId(): String = db.withTransaction {
+        dao.kv(Kv.DEVICE_ID) ?: java.util.UUID.randomUUID().toString().also { dao.putKv(KvEntity(Kv.DEVICE_ID, it)) }
+    }
+
     private suspend fun fetchShareSettings(token: String) {
         if (dao.kv(Kv.SHARES_REJECTED) != null) return
         val current = JSONArray(api.getShareSettings(token)).toString()
@@ -217,7 +222,7 @@ class SyncEngine(
             if (lists.isEmpty() && items.isEmpty()) return
             val sentListRevs = lists.associate { it.id to it.localRev }
             val sentItemRevs = items.associate { it.id to it.localRev }
-            val answer = api.push(token, lists.map { it.toPush() }, items.map { it.toPush() })
+            val answer = api.push(token, deviceId(), lists.map { it.toPush() }, items.map { it.toPush() })
             db.withTransaction {
                 for (entry in answer.lists) {
                     val local = dao.list(entry.id)

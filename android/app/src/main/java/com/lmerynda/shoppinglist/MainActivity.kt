@@ -140,7 +140,8 @@ private fun ScreenContent(screen: Screen, app: AppViewModel, repository: Reposit
                 onOpenList = { app.open(Screen.ListDetail(it)) },
                 onOpenSettings = { app.open(Screen.Settings) },
                 onSignIn = { app.open(Screen.SignIn) },
-                onCreateList = { vm.createList(it) },
+                sharingChecked = vm.sharingChecked.collectAsStateWithLifecycle().value,
+                onCreateList = { name, emails -> vm.createList(name, emails) },
                 onNewListOpened = { vm.refreshSharing() },
             )
         }

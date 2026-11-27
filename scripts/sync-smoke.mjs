@@ -34,8 +34,9 @@ const answer = await call("/api/sync/push", {
   token: owner.token,
   method: "POST",
   body: {
+    deviceId: randomUUID(),
     lists: [{ id: listId, name: "Smoke", createdAt: now, deleted: false, shareEmails: [wifeEmail] }],
-    items: [{ id: randomUUID(), listId, name: "Jabłka", status: "active", createdAt: now, updatedAt: now, completedAt: null }],
+    items: [{ id: randomUUID(), listId, name: "Jabłka", status: "active", createdAt: now, updatedAt: now, completedAt: null, rev: 1 }],
   },
 });
 console.log("push answer:", JSON.stringify(answer));

@@ -154,6 +154,8 @@ fun ListScreen(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {
                 if (loaded != null) {
+                    // One answer for both sections, so text starts at the same place in To buy and Checked.
+                    val tiles = (loaded.active + loaded.completed).any { AppIcons.forItem(it.normalizedName, it.categoryKey) != null }
                     if (loaded.active.isEmpty()) {
                         item(key = "empty") {
                             if (loaded.completed.isEmpty()) {
@@ -162,11 +164,11 @@ fun ListScreen(
                                     EmptyState(AppIcons.Basket, "Add your first item", "Type below or tap a suggestion.", Modifier.padding(bottom = 32.dp, start = 24.dp, end = 24.dp))
                                 }
                             } else {
-                                EmptyState(AppIcons.Check, "Everything's checked off", "Re-add anything from Checked below.", Modifier.animateItem().padding(vertical = 48.dp, horizontal = 24.dp))
+                                EmptyState(AppIcons.Check, "Everything's checked off", "Re-add anything from Checked below.", Modifier.animateItem().padding(vertical = 24.dp, horizontal = 24.dp))
                             }
                         }
                     }
-                    itemsIndexed(loaded.active, completed = false, tiles = loaded.active.any { AppIcons.forItem(it.normalizedName, it.categoryKey) != null }, onToggle = onMarkBought)
+                    itemsIndexed(loaded.active, completed = false, tiles = tiles, onToggle = onMarkBought)
                     if (loaded.completed.isNotEmpty()) {
                         item(key = "checked") {
                             CheckedToggle(loaded.completed.size, checkedOpen, Modifier.animateItem()) { checkedOpen = !checkedOpen }
@@ -174,7 +176,7 @@ fun ListScreen(
                         if (checkedOpen) {
                             itemsIndexed(
                                 loaded.completed, completed = true,
-                                tiles = loaded.completed.any { AppIcons.forItem(it.normalizedName, it.categoryKey) != null }, onToggle = { onReAdd(it.id) },
+                                tiles = tiles, onToggle = { onReAdd(it.id) },
                             )
                         }
                     }
