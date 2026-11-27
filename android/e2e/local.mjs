@@ -46,7 +46,7 @@ await typeText('list_name', 'Weekend');
 shot('02-create-dialog');
 tap('create_list');
 await waitFor('Weekend opened', ns => textOf('title', ns) === 'Weekend' && textOf('empty_title', ns) === 'Add your first item');
-assert.equal(textOf('subtitle'), 'Nothing left to buy');
+assert.equal(control('subtitle'), undefined, 'a new list has no count yet');
 shot('03-list-empty');
 
 step('add Milk (button) and Bananas (keyboard action)');
@@ -101,10 +101,19 @@ ns = await waitForControl('checked_Bananas');
 assert.equal(textOf('subtitle', ns), '2 items left');
 shot('07-list-final');
 
+step('the chip of a checked item puts that item back, never a second one');
+// A chip tap after a check-off used to add a new Bananas, and an Undo then left two to buy.
+tap('suggestion_Bananas');
+ns = await waitForControl('item_Bananas');
+assert.equal(count('item_Bananas', ns), 1, 'one Bananas to buy');
+assert.equal(count('checked_Bananas', ns), 0, 'and none left in Checked');
+tap('bought_Bananas');
+await waitForControl('checked_Bananas');
+
 step('home shows the counts');
 await goHome();
 ns = await waitFor('Weekend row', n => textOf('list_detail_Weekend', n) === '2 to buy · 1 checked');
-assert.equal(textOf('subtitle', ns), '2 items to buy');
+assert.equal(control('subtitle', ns), undefined, 'with one list its row says the count');
 shot('08-home');
 
 step('create a second list with an item of its own, and delete it through the menu');
@@ -170,7 +179,7 @@ await goHome();
 ns = nodes();
 assert.equal(count('list_row_Temp', ns), 0, 'deleted list stays gone');
 assert.equal(ns.filter(n => n.id.startsWith('list_row_')).length, 1);
-assert.equal(textOf('subtitle', ns), '2 items to buy');
+assert.equal(control('subtitle', ns), undefined, 'with one list its row says the count');
 tap('settings');
 ns = await waitForControl('theme_system');
 assert.ok(isSelected(opposite, ns), 'the chosen theme persisted');

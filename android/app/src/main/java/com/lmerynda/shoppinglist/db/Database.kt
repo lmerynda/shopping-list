@@ -151,6 +151,13 @@ interface ShoppingDao {
     )
     suspend fun activeCount(listId: String, normalizedName: String): Int
 
+    /** The most recently checked item of that name on the list, if any. */
+    @Query(
+        "SELECT * FROM items WHERE listId = :listId AND normalizedName = :normalizedName AND status = 'completed' AND deleted = 0 " +
+            "ORDER BY completedAt DESC LIMIT 1",
+    )
+    suspend fun completedItem(listId: String, normalizedName: String): ItemEntity?
+
     @Insert
     suspend fun insertList(list: ListEntity)
 

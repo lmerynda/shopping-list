@@ -10,7 +10,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {
-  adb, installApp, adbPath, clearText, control, controls, dropApiTunnel, launch, nodes, pkg, record, screenText, shot, sleep, tap, typeText, waitFor,
+  adb, enterCode, installApp, adbPath, clearText, control, controls, dropApiTunnel, launch, nodes, pkg, record, screenText, shot, sleep, tap, typeText, waitFor,
   waitForControl, waitForGone,
 } from './device.mjs';
 
@@ -123,8 +123,9 @@ tap('send_code');
 let ns = await waitFor('the development code', n => /Development code: \w+/.test(textOf('dev_code', n)));
 const code = textOf('dev_code', ns).replace('Development code: ', '');
 assert.ok(texts(ns).includes('Enter the code sent to') && texts(ns).includes(meEmail), 'says where the code went');
-await typeText('code', 'ZZZZZZ');
-tap('verify');
+await typeText('code', 'ZZZ');
+assert.equal(control('verify').enabled, false, 'an incomplete code is not sent');
+await enterCode('ZZZ'); // the 6th character submits
 ns = await waitForControl('sign_in_error');
 assert.equal(textOf('sign_in_error', ns), "That code didn't work. Check it and try again.");
 shot('members-01-wrong-code');
@@ -139,8 +140,7 @@ ns = await waitFor('a fresh code', n => /Development code: \w+/.test(textOf('dev
 assert.equal(textOf('code', ns), '', 'the wrong code from the first request is gone');
 assert.equal(control('sign_in_error', ns), undefined, 'and so is its error');
 shot('members-01b-fresh-code-empty');
-await typeText('code', textOf('dev_code', ns).replace('Development code: ', ''));
-tap('verify');
+await enterCode(textOf('dev_code', ns).replace('Development code: ', ''));
 // A new account gets the server's starter list "Groceries"; being the only list, it opens by itself.
 await waitFor('the starter list', n => textOf('title', n) === 'Groceries' && !!control('add_item_field', n), 15000);
 await goHome();
@@ -241,6 +241,8 @@ await serverEventually('the 120-character item', async () => {
 step("the partner deletes their list; it leaves the member's screen");
 await call(`/api/lists/${listId}`, {token: partner.token, method: 'DELETE'});
 await waitFor('home without Partner list', n => textOf('title', n) === 'Groceries' && !control('list_row_Partner list', n), 8000);
+// And says why the open list closed.
+await waitFor('the deleted-by-owner message', n => screenText(n).includes('“Partner list” was deleted by its owner'), 6000);
 shot('members-05-partner-deleted');
 
 step('once synced, nothing is left unsynced on the device');

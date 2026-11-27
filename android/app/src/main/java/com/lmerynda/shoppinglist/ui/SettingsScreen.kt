@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -43,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
@@ -92,7 +94,7 @@ fun SettingsScreen(
                     AccountRow(initial = name.trim().firstOrNull()?.uppercase(), title = name, detail = state.email)
                     if (state.sessionLost) {
                         Text(
-                            "You were signed out on the server. Your lists still work here; sign in again to sync them.",
+                            "Your sign-in expired. Your lists still work on this phone; sign in again to sync them.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp).testTag("session_lost"),
@@ -105,13 +107,14 @@ fun SettingsScreen(
             }
             SettingsGroup("Theme") {
                 // System, Light or Dark: following the system stays a choice after picking one.
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp).heightIn(min = 48.dp)) {
                     val options = listOf(null to "System", "light" to "Light", "dark" to "Dark")
                     options.forEachIndexed { index, (value, label) ->
                         SegmentedButton(
                             selected = theme == value,
                             onClick = { onThemeChange(value) },
                             shape = SegmentedButtonDefaults.itemShape(index, options.size),
+                            colors = SegmentedButtonDefaults.colors(inactiveContainerColor = Color.Transparent),
                             modifier = Modifier.testTag("theme_${label.lowercase()}"),
                         ) { Text(label) }
                     }
@@ -225,7 +228,8 @@ private fun DefaultSharing(emails: List<String>, onChange: (List<String>) -> Uni
             keyboardActions = KeyboardActions(onDone = { add() }),
             modifier = Modifier.weight(1f).testTag("share_email"),
         )
-        Button(onClick = add, enabled = isPlausibleEmail(draft), modifier = Modifier.defaultMinSize(minHeight = 52.dp).testTag("add_share_email")) {
+        // The field's floating label sits above its box; the top padding centres the button on the box itself.
+        Button(onClick = add, enabled = isPlausibleEmail(draft), modifier = Modifier.padding(top = 8.dp).defaultMinSize(minHeight = 52.dp).testTag("add_share_email")) {
             Text("Add")
         }
     }
@@ -240,7 +244,7 @@ private fun DefaultSharing(emails: List<String>, onChange: (List<String>) -> Uni
         }
         for (email in emails) {
             Row(
-                Modifier.fillMaxWidth().defaultMinSize(minHeight = 56.dp).padding(start = 16.dp, end = 4.dp),
+                Modifier.fillMaxWidth().defaultMinSize(minHeight = 56.dp).padding(start = 20.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -261,13 +265,16 @@ fun SignInScreen(
     onRequestCode: (displayName: String, email: String) -> Unit,
     onVerify: (code: String) -> Unit,
     onResendCode: () -> Unit,
+    onCodeEdited: () -> Unit,
     onChangeEmail: () -> Unit,
     onBack: () -> Unit,
 ) {
-    var displayName by remember(state.displayName) { mutableStateOf(state.displayName) }
-    var email by remember(state.email) { mutableStateOf(state.email) }
+    // Saveable: leaving for the mail app and coming back (or a rotation) keeps what was typed.
+    var displayName by rememberSaveable(state.displayName) { mutableStateOf(state.displayName) }
+    var email by rememberSaveable(state.email) { mutableStateOf(state.email) }
     // A code belongs to one request: a new request (resend, or change email and ask again) starts with an empty field.
-    var code by remember(state.step, state.codeRequest) { mutableStateOf("") }
+    var code by rememberSaveable(state.step, state.codeRequest) { mutableStateOf("") }
+    val busy = state.busy != null
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         AppTopBar(title = "Sign in", navigation = { BackButton(onBack) })
         Column(
@@ -281,11 +288,12 @@ fun SignInScreen(
             when (state.step) {
                 SignInState.Step.REQUEST -> {
                     Text(
-                        "Signing in keeps your lists in sync across devices and lets you share them. Everything keeps working on this phone without it.",
+                        if (state.recoveringEmail != null) "Your sign-in expired. Sign in again to sync this phone's lists."
+                        else "Signing in keeps your lists in sync across devices and lets you share them. Everything keeps working on this phone without it.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    val ready = displayName.isNotBlank() && isPlausibleEmail(email) && !state.busy
+                    val ready = displayName.isNotBlank() && isPlausibleEmail(email) && !busy
                     OutlinedTextField(
                         value = displayName, onValueChange = { displayName = it }, label = { Text("Your name") },
                         placeholder = { Text("Alex") }, singleLine = true,
@@ -296,6 +304,8 @@ fun SignInScreen(
                     OutlinedTextField(
                         value = email, onValueChange = { email = it }, label = { Text("Email") },
                         placeholder = { Text("alex@example.com") }, singleLine = true,
+                        readOnly = state.recoveringEmail != null,
+                        supportingText = state.recoveringEmail?.let { { Text("To use another account, sign out in Settings first.") } },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done, autoCorrectEnabled = false),
                         keyboardActions = KeyboardActions(onDone = { if (ready) onRequestCode(displayName, email) }),
                         modifier = Modifier.fillMaxWidth().testTag("email"),
@@ -304,7 +314,7 @@ fun SignInScreen(
                         onClick = { onRequestCode(displayName, email) }, enabled = ready,
                         modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp).testTag("send_code"),
                     ) {
-                        Text(if (state.busy) "Sending…" else "Email me a code")
+                        Text(if (state.busy == SignInState.Busy.SENDING) "Sending…" else "Email me a code")
                     }
                     if (state.error != null) {
                         Text(
@@ -321,13 +331,20 @@ fun SignInScreen(
                         Text("Enter the code sent to", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(state.email, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                            TextButton(onClick = onChangeEmail, modifier = Modifier.testTag("change_email")) { Text("Change") }
+                            if (state.recoveringEmail == null) {
+                                TextButton(onClick = onChangeEmail, modifier = Modifier.testTag("change_email")) { Text("Change") }
+                            }
                         }
                     }
                     OutlinedTextField(
                         value = code,
-                        // Codes are letters and digits; typed lowercase is the same code.
-                        onValueChange = { typed -> code = typed.filter { it.isLetterOrDigit() }.uppercase().take(6) },
+                        // Codes are 6 letters and digits; typed lowercase is the same code. The 6th character signs in.
+                        onValueChange = { typed ->
+                            val next = typed.filter { it.isLetterOrDigit() }.uppercase().take(CODE_LENGTH)
+                            if (next != code) onCodeEdited()
+                            code = next
+                            if (next.length == CODE_LENGTH && !busy) onVerify(next)
+                        },
                         label = { Text("6-character code") },
                         singleLine = true,
                         isError = state.error != null,
@@ -337,11 +354,12 @@ fun SignInScreen(
                             }
                         },
                         textStyle = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.Monospace, letterSpacing = 6.sp),
+                        // Password type: a number row and no suggestion strip (codes mix digits and letters). Shown as typed.
                         keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Ascii, capitalization = KeyboardCapitalization.Characters,
+                            keyboardType = KeyboardType.Password, capitalization = KeyboardCapitalization.Characters,
                             autoCorrectEnabled = false, imeAction = ImeAction.Done,
                         ),
-                        keyboardActions = KeyboardActions(onDone = { if (code.isNotBlank()) onVerify(code) }),
+                        keyboardActions = KeyboardActions(onDone = { if (code.length == CODE_LENGTH && !busy) onVerify(code) }),
                         modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("code"),
                     )
                     if (state.devCode != null) {
@@ -351,16 +369,18 @@ fun SignInScreen(
                         )
                     }
                     Button(
-                        onClick = { onVerify(code) }, enabled = code.isNotBlank() && !state.busy,
+                        onClick = { onVerify(code) }, enabled = code.length == CODE_LENGTH && !busy,
                         modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp).testTag("verify"),
                     ) {
-                        Text(if (state.busy) "Signing in…" else "Sign in")
+                        Text(if (state.busy == SignInState.Busy.VERIFYING) "Signing in…" else "Sign in")
                     }
-                    TextButton(onClick = onResendCode, enabled = !state.busy, modifier = Modifier.align(Alignment.CenterHorizontally).testTag("resend_code")) {
-                        Text("Send a new code")
+                    TextButton(onClick = onResendCode, enabled = !busy, modifier = Modifier.align(Alignment.CenterHorizontally).testTag("resend_code")) {
+                        Text(if (state.busy == SignInState.Busy.SENDING) "Sending…" else "Send a new code")
                     }
                 }
             }
         }
     }
 }
+
+private const val CODE_LENGTH = 6

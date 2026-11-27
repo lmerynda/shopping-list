@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -185,13 +186,16 @@ private fun ScreenContent(screen: Screen, app: AppViewModel, repository: Reposit
         }
         Screen.SignIn -> {
             val vm: SignInViewModel = viewModel { SignInViewModel(api, sync, repository) }
-            LaunchedEffect(Unit) { vm.start() }
+            // One id per visit, kept across a rotation or theme change (rememberSaveable), new when the screen is opened.
+            val visit = rememberSaveable { java.util.UUID.randomUUID().toString() }
+            LaunchedEffect(visit) { vm.start(visit) }
             val state by vm.state.collectAsStateWithLifecycle()
             SignInScreen(
                 state = state,
                 onRequestCode = vm::requestCode,
                 onVerify = { code -> vm.verify(code) { app.home() } },
                 onResendCode = { vm.resendCode() },
+                onCodeEdited = { vm.clearError() },
                 onChangeEmail = vm::changeEmail,
                 onBack = { app.back() },
             )

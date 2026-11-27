@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -39,6 +40,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -75,6 +77,7 @@ import com.lmerynda.shoppinglist.db.ItemEntity
 import com.lmerynda.shoppinglist.domain.Suggestion
 import com.lmerynda.shoppinglist.domain.validItemName
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 
 @Composable
 fun ListScreen(
@@ -102,8 +105,8 @@ fun ListScreen(
     var checkedOpen by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(messages) {
-        messages.collect { message ->
-            snackbar.currentSnackbarData?.dismiss()
+        // collectLatest: a new message cancels the one on screen, so Undo always means the last action.
+        messages.collectLatest { message ->
             val result = snackbar.showSnackbar(
                 message.text,
                 actionLabel = if (message.undoItemId != null) "Undo" else null,
@@ -143,12 +146,17 @@ fun ListScreen(
         )
         SyncStatusLine(sync, onSignIn)
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {
+            // While a snackbar shows, the list makes room for it so the last rows can scroll clear.
+            val snackbarRoom = if (snackbar.currentSnackbarData != null) 80.dp else 16.dp
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = snackbarRoom)) {
                 if (loaded != null) {
                     if (loaded.active.isEmpty()) {
                         item(key = "empty") {
                             if (loaded.completed.isEmpty()) {
-                                EmptyState(AppIcons.Basket, "Add your first item", "Type below or tap a suggestion.", Modifier.animateItem().padding(vertical = 64.dp, horizontal = 24.dp))
+                                // Near the bottom, next to the composer it points at.
+                                Box(Modifier.animateItem().fillParentMaxHeight(), contentAlignment = Alignment.BottomCenter) {
+                                    EmptyState(AppIcons.Basket, "Add your first item", "Type below or tap a suggestion.", Modifier.padding(bottom = 32.dp, start = 24.dp, end = 24.dp))
+                                }
                             } else {
                                 EmptyState(AppIcons.Check, "Everything's checked off", "Re-add anything from Checked below.", Modifier.animateItem().padding(vertical = 48.dp, horizontal = 24.dp))
                             }
@@ -163,7 +171,9 @@ fun ListScreen(
                     }
                 }
             }
-            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(horizontal = 8.dp).testTag("snackbar"))
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 8.dp).testTag("snackbar")) { data ->
+                Snackbar(data, shape = RoundedCornerShape(16.dp))
+            }
         }
         Composer(query, suggestions, enabled = loaded != null, onQueryChange, onAdd)
     }
@@ -188,10 +198,15 @@ fun ListScreen(
     }
 }
 
-/** "3 items left", "Nothing left to buy", and whose list it is when it isn't mine. */
-private fun listSubtitle(loaded: ListState.Loaded): String {
-    val left = if (loaded.active.isEmpty()) "Nothing left to buy" else "${plural(loaded.active.size, "item", "items")} left"
-    return if (loaded.mine) left else "$left · Shared by ${loaded.list.ownerName ?: "someone"}"
+/** "3 items left", "Nothing left to buy" (only once something was bought), and whose list it is when it isn't mine. */
+private fun listSubtitle(loaded: ListState.Loaded): String? {
+    val left = when {
+        loaded.active.isNotEmpty() -> "${plural(loaded.active.size, "item", "items")} left"
+        loaded.completed.isNotEmpty() -> "Nothing left to buy"
+        else -> null
+    }
+    val owner = if (loaded.mine) null else "Shared by ${loaded.list.ownerName ?: "someone"}"
+    return listOfNotNull(left, owner).joinToString(" · ").ifEmpty { null }
 }
 
 /**
@@ -228,8 +243,9 @@ private fun ItemRow(item: ItemEntity, completed: Boolean, onToggle: (ItemEntity)
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClickLabel = if (completed) "Re-add" else "Mark bought", role = Role.Checkbox) {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            // toggleable: screen readers get a real checked state, not only a description.
+            .toggleable(value = completed, role = Role.Checkbox) {
+                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                 onToggle(item)
             }
             .semantics(mergeDescendants = true) { stateDescription = if (completed) "Bought" else "To buy" }
@@ -239,8 +255,10 @@ private fun ItemRow(item: ItemEntity, completed: Boolean, onToggle: (ItemEntity)
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // "Other" items (and names the categories don't know, such as non-English ones) get no tile, not a repeated
+        // placeholder; the text keeps its column.
         val category = AppIcons.category(item.categoryKey)
-        TonalIcon(category ?: AppIcons.Basket, iconSize = 21, neutral = category == null || completed)
+        if (category != null) TonalIcon(category, iconSize = 21, neutral = completed) else Box(Modifier.size(40.dp))
         Text(
             item.name,
             Modifier.weight(1f),
@@ -315,7 +333,7 @@ private fun Composer(
             Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             AnimatedVisibility(visible = enabled && suggestions.isNotEmpty()) {
@@ -323,7 +341,13 @@ private fun Composer(
                 // best suggestions off to the left after a chip tap. New suggestions always start at the best one.
                 val chipsState = rememberLazyListState()
                 LaunchedEffect(suggestions) { chipsState.scrollToItem(0) }
-                LazyRow(state = chipsState, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("suggestions")) {
+                // Edge to edge: chips scroll off the screen edge instead of being cut at the gutter.
+                LazyRow(
+                    state = chipsState,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier.testTag("suggestions"),
+                ) {
                     items(suggestions, key = { "${it.source}-${it.normalizedName}" }) { suggestion ->
                         // 40dp chip inside a 48dp touch target.
                         Box(
@@ -351,6 +375,7 @@ private fun Composer(
             }
             Row(
                 Modifier
+                    .padding(horizontal = 16.dp)
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 58.dp)
                     .clip(RoundedCornerShape(29.dp))
@@ -387,7 +412,7 @@ private fun Composer(
                 ) {
                     Icon(
                         AppIcons.ArrowUp, contentDescription = "Add item",
-                        tint = if (canAdd) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (canAdd) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
                     )
                 }
             }

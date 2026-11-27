@@ -93,8 +93,9 @@ class Repository(
 
     /**
      * Adds an item unless an active item with the same normalized name is already on the list (the server's rule).
-     * Either way the name goes into the dictionary, as the server's `addListItem` records history before that check.
-     * Returns the new item's id, or null when nothing was added.
+     * A checked item of that name is put back instead of adding a second one, so the list never holds the same name
+     * twice (a chip tap plus an Undo used to leave two Milks to buy). Either way the name goes into the dictionary, as
+     * the server's `addListItem` records history before its check. Returns the item's id, or null when nothing changed.
      */
     suspend fun addItem(listId: String, name: String): String? {
         val trimmed = validItemName(name) ?: return null
@@ -106,6 +107,16 @@ class Repository(
             val known = dao.itemHistory(normalized)
             dao.upsertItemHistory(ItemHistoryEntity(normalized, trimmed, (known?.useCount ?: 0) + 1, timestamp))
             if (dao.activeCount(listId, normalized) > 0) return@withTransaction null
+            val checked = dao.completedItem(listId, normalized)
+            if (checked != null) {
+                dao.upsertItem(
+                    checked.copy(
+                        name = trimmed, status = ItemEntity.ACTIVE, completedAt = null,
+                        updatedAt = timestamp, dirty = true, localRev = checked.localRev + 1,
+                    ),
+                )
+                return@withTransaction checked.id
+            }
             val id = newId()
             dao.insertItem(
                 ItemEntity(
@@ -125,15 +136,21 @@ class Repository(
         item.copy(status = ItemEntity.COMPLETED, completedAt = item.completedAt ?: timestamp)
     }
 
-    suspend fun reAdd(itemId: String): Boolean = updateItem(itemId) { item, _ ->
-        item.copy(status = ItemEntity.ACTIVE, completedAt = null)
-    }
+    /** Puts a checked item back, unless the same name is already to buy (then nothing changes). */
+    suspend fun reAdd(itemId: String): Boolean =
+        updateItem(itemId, skip = { item -> dao.activeCount(item.listId, item.normalizedName) > 0 }) { item, _ ->
+            item.copy(status = ItemEntity.ACTIVE, completedAt = null)
+        }
 
-    private suspend fun updateItem(itemId: String, change: (ItemEntity, String) -> ItemEntity): Boolean {
+    private suspend fun updateItem(
+        itemId: String,
+        skip: suspend (ItemEntity) -> Boolean = { false },
+        change: (ItemEntity, String) -> ItemEntity,
+    ): Boolean {
         val changed = db.withTransaction {
             val item = dao.item(itemId)
             val list = item?.let { dao.list(it.listId) }
-            if (item == null || item.deleted || list == null || list.deleted) return@withTransaction false
+            if (item == null || item.deleted || list == null || list.deleted || skip(item)) return@withTransaction false
             val timestamp = isoTimestamp(now())
             dao.upsertItem(change(item, timestamp).copy(updatedAt = timestamp, dirty = true, localRev = item.localRev + 1))
             true

@@ -60,6 +60,8 @@ fun plural(count: Int, one: String, many: String): String = "$count ${if (count 
 fun AppTopBar(
     title: String,
     subtitle: String? = null,
+    /** The app's own title on Home, one step above every other heading. */
+    large: Boolean = false,
     navigation: (@Composable () -> Unit)? = null,
     actions: @Composable () -> Unit = {},
 ) {
@@ -69,7 +71,7 @@ fun AppTopBar(
             .background(MaterialTheme.colorScheme.surface)
             .windowInsetsPadding(WindowInsets.statusBars)
             .defaultMinSize(minHeight = 72.dp)
-            .padding(start = if (navigation == null) 20.dp else 4.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            .padding(start = if (navigation == null) 20.dp else 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (navigation != null) {
@@ -78,7 +80,7 @@ fun AppTopBar(
         }
         Column(Modifier.weight(1f)) {
             Text(
-                title, style = MaterialTheme.typography.titleLarge,
+                title, style = if (large) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() }.testTag("title"),
             )
             if (subtitle != null) {

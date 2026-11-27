@@ -166,6 +166,16 @@ export async function typeText(id, text) {
 }
 
 /**
+ * Types a sign-in code. The app submits on the 6th character and may leave the screen at once, so unlike typeText this
+ * does not wait for the field to show the code.
+ */
+export async function enterCode(code) {
+  tap('code');
+  await sleep(300);
+  adb('shell', 'input', 'text', encodeInputText(code));
+}
+
+/**
  * Empties a text field. Compose fields ignore KEYCODE_MOVE_END and a tap can leave the cursor anywhere, so it deletes
  * one character per position in both directions.
  */

@@ -66,13 +66,13 @@ object AppIcons {
     private val categories = mapOf(
         "produce" to icon("produce", "M12 21c-5-3-7-8-5-13 5 0 9 3 10 8", "M12 21c0-7 3-12 8-15 1 7-2 12-8 15Z"),
         "dairy" to icon("dairy", "m8 3 8 0 1 4 2 3v11H5V10l2-3 1-4Z", "M7 7h10M12 10v11"),
-        "meat" to icon("meat", "M6 18c-4-3-2-10 3-13 4-3 10 1 10 6 0 6-8 10-13 7Z", circle(13.5f, 10.5f, 2.5f)),
-        "pantry" to icon("pantry", "M6 7h12l-1 14H7L6 7ZM8 3h8l2 4H6l2-4Z", "M10 12h4"),
+        "meat" to icon("meat", circle(15f, 9f, 5.5f), "M11.2 12.8 6.5 17.5", circle(5f, 19f, 1.6f), circle(7.2f, 19.8f, 1.2f)),
+        "pantry" to icon("pantry", rect(7f, 3f, 10f, 3.5f, 1f), "M6 6.5h12v12.5a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2Z", "M6 11h12M6 16h12"),
         "frozen" to icon("frozen", "M12 2v20M4 6l16 12M20 6 4 18M9 4l3 3 3-3M3 10l4 1-1 4M18 9l-1 4 4 1M9 20l3-3 3 3"),
         "bakery" to icon(
             "bakery", "M6 20c-3-1-3-5 0-7-2-3 1-6 4-5 1-4 7-4 8 0 3 1 3 5 1 7 2 3-1 5-4 5H6Z", "m9 12 2-2M13 14l2-2M9 17l2-2",
         ),
-        "household" to icon("household", "M8 7h8l2 14H6L8 7ZM10 7V4h4v3", "M9 12h6M10 16h4"),
+        "household" to icon("household", "M3.5 11 12 4l8.5 7", "M6 9.5V20h12V9.5", "M10 20v-5h4v5"),
         "pharmacy" to icon("pharmacy", rect(4f, 7f, 16f, 13f, 2f), "M9 7V4h6v3M12 10v7M8.5 13.5h7"),
     )
 

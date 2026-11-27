@@ -56,17 +56,17 @@ The emulator registers with every adb server on the PC. Another project's harnes
   - offline edits survive a force-stop and sync later;
   - last edit wins;
   - an owner's delete reaches the partner;
-  - a lost session keeps local data and resyncs after signing in again;
+  - a lost session keeps local data, says "Sync paused" on Home, signs in again only as the same account, and resyncs;
   - sign-out clears the device.
 - Members e2e, also on the local stack: `ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/members.mjs`. It checks:
   - the new-list dialog refuses blank and 81-character names and takes 80;
-  - sign-in refuses an implausible email, shows the wrong-code error at the code field, and both "Send a new code" and "Change email" start the next code empty;
+  - sign-in refuses an implausible email and an incomplete code, submits on the 6th character, shows the wrong-code error at the code field, and both "Send a new code" and "Change email" start the next code empty;
   - default sharing refuses implausible emails, keeps one row per address whatever the case, and syncs a removal;
   - someone else's shared list appears live, with non-ASCII names intact and creation order kept within a category ("Item 2", "Item 10", "Item 1");
   - a member has no list menu (deleting is the only list action, and only the owner may);
   - check-offs and re-adds travel both ways live;
   - item names refuse blank and 121 characters, and 120 syncs in full;
-  - the partner's delete removes the list from the member's screen, leaving no unsynced rows;
+  - the partner's delete removes the list from the member's screen with "… was deleted by its owner", leaving no unsynced rows;
   - sign-out always asks; with an unsynced edit it says what will be lost and offers "Sign out anyway"; Cancel keeps the account; signing out empties the item dictionary;
   - signing in again in the same app run stays on the sign-in screen.
 - Everything above in one go, local stack running: `ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 npm run test:android`.

@@ -196,33 +196,44 @@ data class SignInState(
     val email: String = "",
     val displayName: String = "",
     val devCode: String? = null,
-    val busy: Boolean = false,
+    val busy: Busy? = null,
     val error: String? = null,
     /** Bumped by each new code, so the code field starts empty for it. */
     val codeRequest: Int = 0,
+    /**
+     * Set after a lost session: signing in again must be the same account. Another account would replace this phone's
+     * data, unsynced edits included, which only an explicit sign-out (with its warning) may do.
+     */
+    val recoveringEmail: String? = null,
 ) {
     enum class Step { REQUEST, VERIFY }
+    enum class Busy { SENDING, VERIFYING }
 }
 
 /**
  * Email-code sign-in, the PWA's flow: request a code, then verify it. Signing in turns on sync.
- * The view model outlives a visit to the screen, so [start] begins every visit afresh, and a success is handed to the
- * caller once rather than kept as state: a kept "signed in" flag sent the next visit straight back home.
+ * The view model outlives a visit to the screen, so [start] begins each visit afresh, once (a rotation keeps the
+ * visit), and a success is handed to the caller once rather than kept as state: a kept "signed in" flag sent the next
+ * visit straight back home.
  */
 class SignInViewModel(private val api: SyncApi, private val sync: SyncEngine, private val repository: Repository) : ViewModel() {
     val state = MutableStateFlow(SignInState())
+    private var visit: String? = null
 
-    /** A new visit: the request step, offering the last account's name and email again (after a lost session). */
-    fun start() {
+    /** A new visit: the request step, offering the last account again (the only choice after a lost session). */
+    fun start(visit: String) {
+        if (visit == this.visit) return
+        this.visit = visit
         state.value = SignInState()
         viewModelScope.launch {
             val email = repository.email.first()
             val name = repository.displayName.first()
-            state.value = state.value.copy(email = email.orEmpty(), displayName = name.orEmpty())
+            val lost = repository.sessionLost.first()
+            state.value = state.value.copy(email = email.orEmpty(), displayName = name.orEmpty(), recoveringEmail = email.takeIf { lost })
         }
     }
 
-    fun requestCode(displayName: String, email: String) = run {
+    fun requestCode(displayName: String, email: String) = run(SignInState.Busy.SENDING) {
         val code = api.requestCode(email.trim(), displayName.trim())
         state.value = state.value.copy(
             step = SignInState.Step.VERIFY, email = email.trim(), displayName = displayName.trim(), devCode = code,
@@ -233,17 +244,22 @@ class SignInViewModel(private val api: SyncApi, private val sync: SyncEngine, pr
     /** A new code to the same address. */
     fun resendCode() = requestCode(state.value.displayName, state.value.email)
 
-    fun verify(code: String, onSignedIn: () -> Unit) = run(onSuccess = onSignedIn) {
+    fun verify(code: String, onSignedIn: () -> Unit) = run(SignInState.Busy.VERIFYING, onSuccess = onSignedIn) {
         sync.signIn(api.verify(state.value.email, code.trim()))
+    }
+
+    /** Editing the code clears the last error. */
+    fun clearError() {
+        if (state.value.error != null) state.value = state.value.copy(error = null)
     }
 
     fun changeEmail() {
         state.value = state.value.copy(step = SignInState.Step.REQUEST, devCode = null, error = null)
     }
 
-    private fun run(onSuccess: () -> Unit = {}, block: suspend () -> Unit) {
-        if (state.value.busy) return
-        state.value = state.value.copy(busy = true, error = null)
+    private fun run(busy: SignInState.Busy, onSuccess: () -> Unit = {}, block: suspend () -> Unit) {
+        if (state.value.busy != null) return
+        state.value = state.value.copy(busy = busy, error = null)
         viewModelScope.launch {
             val error = try {
                 withContext(Dispatchers.IO) { block() }
@@ -253,7 +269,7 @@ class SignInViewModel(private val api: SyncApi, private val sync: SyncEngine, pr
             } catch (failure: IOException) {
                 "Can't reach the server. Your lists still work on this phone."
             }
-            state.value = state.value.copy(busy = false, error = error)
+            state.value = state.value.copy(busy = null, error = error)
             if (error == null) onSuccess()
         }
     }

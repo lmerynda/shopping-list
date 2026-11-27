@@ -30,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -71,15 +72,18 @@ fun HomeScreen(
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) {
         if (message != null) {
-            onMessageShown()
+            // Show first, then acknowledge: clearing the message first changed this effect's key and cancelled it.
             snackbar.showSnackbar(message)
+            onMessageShown()
         }
     }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxSize()) {
             AppTopBar(
                 title = "Groceries",
-                subtitle = if (state.itemsToBuy > 0) "${plural(state.itemsToBuy, "item", "items")} to buy" else null,
+                large = true,
+                // With one list its row already says it; the total helps once there are several.
+                subtitle = if (state.lists.size > 1 && state.itemsToBuy > 0) "${plural(state.itemsToBuy, "item", "items")} to buy across your lists" else null,
                 actions = { AvatarButton(state.accountUserId?.let { state.displayName }, attention = state.sync.sessionLost, onOpenSettings) },
             )
             SyncStatusLine(state.sync, onSignIn)
@@ -92,10 +96,7 @@ fun HomeScreen(
                 if (state.loaded && state.lists.isEmpty()) {
                     EmptyState(AppIcons.ListIcon, "No lists yet", "Create a list and start adding what you need.", Modifier.padding(vertical = 96.dp, horizontal = 24.dp))
                 } else if (state.loaded) {
-                    Text(
-                        "Your lists", style = MaterialTheme.typography.headlineSmall,
-                        modifier = Modifier.padding(start = 4.dp, bottom = 12.dp).semantics { heading() },
-                    )
+                    Overline("Your lists", Modifier.padding(start = 4.dp, bottom = 12.dp))
                     Column(Modifier.clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow)) {
                         state.lists.forEachIndexed { index, list ->
                             if (index > 0) HorizontalDivider(Modifier.padding(start = 72.dp), color = MaterialTheme.colorScheme.outlineVariant)
@@ -120,8 +121,8 @@ fun HomeScreen(
         )
         SnackbarHost(
             snackbar,
-            Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 88.dp, start = 8.dp, end = 8.dp),
-        )
+            Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 88.dp, start = 12.dp, end = 12.dp).testTag("snackbar"),
+        ) { data -> Snackbar(data, shape = RoundedCornerShape(16.dp)) }
     }
     if (creating) {
         CreateListDialog(onDismiss = { creating = false }, onCreate = { name -> creating = false; onCreateList(name) })

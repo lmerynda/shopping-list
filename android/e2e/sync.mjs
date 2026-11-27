@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {adb, installApp, control, dropApiTunnel, launch, nodes, pkg, shot, sleep, tap, typeText, waitFor, waitForControl, waitForGone} from './device.mjs';
+import {adb, enterCode, installApp, control, dropApiTunnel, launch, nodes, pkg, shot, sleep, tap, typeText, waitFor, waitForControl, waitForGone} from './device.mjs';
 
 const API = 'http://127.0.0.1:4000';
 const step = label => console.log(`- ${label}`);
@@ -102,8 +102,7 @@ tap('send_code');
 const codeNodes = await waitFor('the development code', ns => /Development code: \w+/.test(textOf('dev_code', ns)));
 const code = textOf('dev_code', codeNodes).replace('Development code: ', '');
 shot('sync-01-code');
-await typeText('code', code);
-tap('verify');
+await enterCode(code); // the 6th character signs in
 await waitFor('home after sign-in', ns => textOf('title', ns) === 'Groceries' || textOf('title', ns) === 'Weekend', 15000);
 const owner = await call('/api/test/login', {method: 'POST', body: {email: ownerEmail}});
 const weekend = await serverEventually('Weekend with 2 items', async () => {
@@ -219,16 +218,19 @@ execFileSync('docker', ['exec', 'shopping-list-postgres', 'psql', '-U', 'shoppin
 await openList('Weekend');
 await addItem('Bread');
 tap('back');
-await waitForControl('settings');
+// Home says sync is paused, without a trip to Settings.
+await waitFor('sync paused on home', ns => !!control('sync_status', ns) && ns.some(n => n.text === 'Sync paused · Sign in again to share changes'), 15000);
+shot('sync-06a-home-sync-paused');
 tap('settings');
 await waitForControl('session_lost', 15000);
 shot('sync-06-session-lost');
 tap('sign_in');
+// Recovery is for the same account: another one would replace this phone's data, the unsynced Bread included.
 await waitFor('email prefilled', ns => textOf('email', ns) === ownerEmail);
 tap('send_code');
 const again = await waitFor('the development code', ns => /Development code: \w+/.test(textOf('dev_code', ns)));
-await typeText('code', textOf('dev_code', again).replace('Development code: ', ''));
-tap('verify');
+assert.equal(control('change_email', again), undefined, 'no switching accounts while recovering');
+await enterCode(textOf('dev_code', again).replace('Development code: ', ''));
 await waitForControl('new_list', 15000);
 const ownerAgain = await call('/api/test/login', {method: 'POST', body: {email: ownerEmail}});
 await serverEventually('Bread after signing in again', async () => {
