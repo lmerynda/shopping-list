@@ -20,8 +20,6 @@ import com.lmerynda.shoppinglist.db.SyncTrigger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
@@ -149,6 +147,8 @@ class SyncEngine(
                 Outcome.IDLE
             } else {
                 Log.w(TAG, "sync refused: ${error.status} ${error.message}")
+                // The server isn't serving us: a partner's changes aren't arriving either.
+                if (error.status >= 500) reachable.value = false
                 Outcome.RETRY
             }
         } catch (error: IOException) {
@@ -202,9 +202,10 @@ class SyncEngine(
         dao.kv(Kv.DEVICE_ID) ?: java.util.UUID.randomUUID().toString().also { dao.putKv(KvEntity(Kv.DEVICE_ID, it)) }
     }
 
-    private suspend fun fetchShareSettings(token: String) {
+    private suspend fun fetchShareSettings(token: String, limitMillis: Long? = null) {
         if (dao.kv(Kv.SHARES_REJECTED) != null) return
-        val current = JSONArray(api.getShareSettings(token)).toString()
+        val emails = if (limitMillis == null) api.getShareSettings(token) else api.getShareSettingsQuickly(token, limitMillis)
+        val current = JSONArray(emails).toString()
         db.withTransaction {
             if (dao.kv(Kv.SHARES_DIRTY) == null && dao.kv(Kv.SHARES_REJECTED) == null) dao.putKv(KvEntity(Kv.SHARE_EMAILS, current))
         }
@@ -221,10 +222,8 @@ class SyncEngine(
         if (dao.kv(Kv.SESSION_LOST) != null || dao.kv(Kv.SHARES_DIRTY) != null) return false
         try {
             // A shopper waits on this; weak signal must not hold Create for a 20-second read timeout.
-            withTimeout(2_000) { withContext(Dispatchers.IO) { fetchShareSettings(token) } }
+            withContext(Dispatchers.IO) { fetchShareSettings(token, limitMillis = 2_000) }
             return true
-        } catch (slow: TimeoutCancellationException) {
-            Log.i(TAG, "share settings not refreshed in time")
         } catch (offline: IOException) {
             Log.i(TAG, "share settings not refreshed: ${offline.message}")
         } catch (refused: HttpError) {
@@ -321,6 +320,8 @@ class SyncEngine(
         socket = null
         if (!live) return
         socketFailures += 1
+        // Live updates stopped: a sync now finds out whether the server is still there (and says so if not).
+        requestSync()
         scope.launch {
             delay(backoffMillis(socketFailures))
             openSocket()

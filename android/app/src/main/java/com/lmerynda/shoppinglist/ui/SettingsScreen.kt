@@ -430,7 +430,7 @@ fun SignInScreen(
                             if (changed) onCodeEdited()
                             if (changed && next.length == CODE_LENGTH && !busy) onVerify(next)
                         },
-                        label = { Text("6-character code") },
+                        label = { Text("Code from the email") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         isError = state.error != null,

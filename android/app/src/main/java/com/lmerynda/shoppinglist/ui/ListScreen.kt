@@ -196,7 +196,13 @@ fun ListScreen(
             onDismissRequest = { confirmDelete = false },
             modifier = Modifier.exposeTestTags(),
             title = { Text("Delete “${loaded.list.name}”?") },
-            text = { Text("This list and every item in it will be permanently deleted.") },
+            text = {
+                val others = SyncEngine.parseEmails(loaded.list.sharedWith).size
+                Text(
+                    if (others == 0) "This list and every item in it will be permanently deleted."
+                    else "This list and every item in it will be permanently deleted, for you and the ${plural(others, "person", "people")} you share it with.",
+                )
+            },
             dismissButton = {
                 TextButton(onClick = { confirmDelete = false }, modifier = Modifier.testTag("cancel")) { Text("Cancel") }
             },

@@ -80,6 +80,14 @@ class SyncApi(private val baseUrl: String, val http: OkHttpClient = defaultClien
     fun getShareSettings(token: String): List<String> =
         call("GET", "/api/share-settings", token, null).getJSONArray("emails").strings()
 
+    /**
+     * The same, giving up after [limitMillis] in all (connect, a stalled server, the read): the New list dialog waits on
+     * it. A coroutine timeout can't stop OkHttp's blocking call, so the cap is on the call; it throws an IOException.
+     */
+    fun getShareSettingsQuickly(token: String, limitMillis: Long): List<String> =
+        call("GET", "/api/share-settings", token, null, http.newBuilder().callTimeout(limitMillis, TimeUnit.MILLISECONDS).build())
+            .getJSONArray("emails").strings()
+
     fun putShareSettings(token: String, emails: List<String>): List<String> {
         val answer = call("PUT", "/api/share-settings", token, JSONObject().put("emails", JSONArray(emails)))
         return answer.getJSONArray("emails").strings()
@@ -110,12 +118,12 @@ class SyncApi(private val baseUrl: String, val http: OkHttpClient = defaultClien
 
     fun webSocketUrl(token: String) = baseUrl.replaceFirst("http", "ws") + "/ws?token=" + token
 
-    private fun call(method: String, path: String, token: String?, body: JSONObject?): JSONObject {
+    private fun call(method: String, path: String, token: String?, body: JSONObject?, client: OkHttpClient = http): JSONObject {
         val request = Request.Builder().url(baseUrl + path).apply {
             token?.let { header("Authorization", "Bearer $it") }
             method(method, body?.toString()?.toRequestBody(JSON))
         }.build()
-        http.newCall(request).execute().use { response ->
+        client.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 val message = runCatching { JSONObject(text).opt("error")?.toString() }.getOrNull() ?: "Request failed"

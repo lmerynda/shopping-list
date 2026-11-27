@@ -99,7 +99,11 @@ fun HomeScreen(
                     .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 112.dp),
             ) {
                 if (state.loaded && state.lists.isEmpty()) {
-                    EmptyState(AppIcons.ListIcon, "No lists yet", "Create a list and start adding what you need.", Modifier.padding(vertical = 96.dp, horizontal = 24.dp))
+                    EmptyState(AppIcons.ListIcon, "No lists yet", "Create a list and start adding what you need.", Modifier.padding(top = 96.dp, start = 24.dp, end = 24.dp))
+                    Button(
+                        onClick = { creating = true; onNewListOpened() },
+                        modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 20.dp).testTag("new_list_empty"),
+                    ) { Text("New list") }
                 } else if (state.loaded) {
                     Overline("Your lists", Modifier.padding(start = 4.dp, bottom = 12.dp))
                     Column(Modifier.clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow)) {
@@ -261,9 +265,9 @@ private fun CreateListDialog(sharing: String, note: String?, shared: Boolean, re
                 modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("list_name"),
             )
             // Who will see it, decided now (default sharing in Settings): a privacy choice made visible.
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(
-                    if (shared) AppIcons.Group else AppIcons.Person, null, Modifier.size(18.dp),
+                    if (shared) AppIcons.Group else AppIcons.Person, null, Modifier.padding(top = 2.dp).size(18.dp),
                     tint = if (shared) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(

@@ -155,7 +155,11 @@ fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifie
 }
 
 /** What the sync state means for the person: nothing to say, changes waiting, or sync stopped until they sign in. */
-data class SyncStatus(val signedIn: Boolean, val unsynced: Int, val sessionLost: Boolean, val reachable: Boolean)
+/**
+ * [waitingLong]: changes have waited 3 s or more to sync; [offlineLong]: the server has been out of reach 5 s or more.
+ * Timed in the status flow, not on screen, so moving between screens doesn't restart them.
+ */
+data class SyncStatus(val signedIn: Boolean, val unsynced: Int, val sessionLost: Boolean, val waitingLong: Boolean, val offlineLong: Boolean)
 
 /**
  * One line under the top bar when sync needs attention. Waiting changes show only after a few seconds, so a normal
@@ -163,28 +167,11 @@ data class SyncStatus(val signedIn: Boolean, val unsynced: Int, val sessionLost:
  */
 @Composable
 fun SyncStatusLine(status: SyncStatus, onSignIn: () -> Unit) {
-    var waitingLong by remember { mutableStateOf(false) }
-    LaunchedEffect(status.unsynced > 0) {
-        waitingLong = false
-        if (status.unsynced > 0) {
-            delay(3_000)
-            waitingLong = true
-        }
-    }
-    // Out of reach for a while with nothing to send: a partner's changes may be missing, so say what is shown.
-    var offlineLong by remember { mutableStateOf(false) }
-    LaunchedEffect(status.reachable) {
-        offlineLong = false
-        if (!status.reachable) {
-            delay(5_000)
-            offlineLong = true
-        }
-    }
     val text = when {
         !status.signedIn -> null
         status.sessionLost -> "Sync paused"
-        waitingLong && status.unsynced > 0 -> "Saved on this phone · ${plural(status.unsynced, "change", "changes")} waiting to sync"
-        offlineLong -> "Offline · showing the saved list"
+        status.waitingLong && status.unsynced > 0 -> "Saved on this phone · ${plural(status.unsynced, "change", "changes")} waiting to sync"
+        status.offlineLong -> "Offline · showing the saved list"
         else -> null
     } ?: return
     Row(

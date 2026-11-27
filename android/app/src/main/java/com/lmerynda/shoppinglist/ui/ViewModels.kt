@@ -16,7 +16,11 @@ import com.lmerynda.shoppinglist.sync.HttpError
 import com.lmerynda.shoppinglist.sync.SyncApi
 import com.lmerynda.shoppinglist.sync.SyncEngine
 import kotlinx.coroutines.Dispatchers
+import android.os.SystemClock
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -68,12 +72,33 @@ class AppViewModel(private val repository: Repository) : ViewModel() {
     }
 }
 
-private val NoSyncStatus = SyncStatus(signedIn = false, unsynced = 0, sessionLost = false, reachable = true)
+private val NoSyncStatus = SyncStatus(signedIn = false, unsynced = 0, sessionLost = false, waitingLong = false, offlineLong = false)
+
+/** When changes started waiting and when the server went out of reach, for the whole process (every screen). */
+private object SyncClock {
+    @Volatile var unsyncedSince = 0L
+    @Volatile var unreachableSince = 0L
+}
 
 /** The sync line's state, shared by Home and the list screen. */
+@OptIn(ExperimentalCoroutinesApi::class)
 fun syncStatus(repository: Repository, sync: SyncEngine): Flow<SyncStatus> =
     combine(repository.accountUserId, repository.unsyncedCount, repository.sessionLost, sync.reachable) { userId, unsynced, lost, reachable ->
-        SyncStatus(signedIn = userId != null, unsynced = unsynced, sessionLost = lost, reachable = reachable)
+        listOf(userId != null, unsynced, lost, reachable)
+    }.transformLatest { (signedIn, unsynced, lost, reachable) ->
+        unsynced as Int
+        val now = SystemClock.elapsedRealtime()
+        SyncClock.unsyncedSince = if (unsynced > 0) SyncClock.unsyncedSince.takeIf { it > 0 } ?: now else 0
+        SyncClock.unreachableSince = if (reachable == false) SyncClock.unreachableSince.takeIf { it > 0 } ?: now else 0
+        while (true) {
+            val at = SystemClock.elapsedRealtime()
+            val waitingDue = if (SyncClock.unsyncedSince > 0) SyncClock.unsyncedSince + 3_000 - at else Long.MAX_VALUE
+            val offlineDue = if (SyncClock.unreachableSince > 0) SyncClock.unreachableSince + 5_000 - at else Long.MAX_VALUE
+            emit(SyncStatus(signedIn as Boolean, unsynced, lost as Boolean, waitingLong = waitingDue <= 0, offlineLong = offlineDue <= 0))
+            val next = listOf(waitingDue, offlineDue).filter { it > 0 }.minOrNull() ?: break
+            if (next == Long.MAX_VALUE) break
+            delay(next)
+        }
     }
 
 data class HomeState(
