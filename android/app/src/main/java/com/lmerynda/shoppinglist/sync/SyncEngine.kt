@@ -19,6 +19,7 @@ import com.lmerynda.shoppinglist.db.KvEntity
 import com.lmerynda.shoppinglist.db.SyncTrigger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -152,11 +153,10 @@ class SyncEngine(
      */
     private suspend fun pushShareSettings(token: String) {
         if (dao.kv(Kv.SHARES_DIRTY) == null) {
-            if (dao.kv(Kv.SHARES_REJECTED) != null) return
-            val current = JSONArray(api.getShareSettings(token)).toString()
-            db.withTransaction {
-                if (dao.kv(Kv.SHARES_DIRTY) == null && dao.kv(Kv.SHARES_REJECTED) == null) dao.putKv(KvEntity(Kv.SHARE_EMAILS, current))
-            }
+            // Every sync would otherwise GET them, once per live update too; a minute old is fresh enough here, and
+            // the New list dialog asks for a fresh copy itself (refreshShareSettings).
+            if (System.currentTimeMillis() - sharesFetchedAt < 60_000) return
+            fetchShareSettings(token)
             return
         }
         val sent = dao.kv(Kv.SHARE_EMAILS).orEmpty()
@@ -183,6 +183,33 @@ class SyncEngine(
         }
     }
 
+    @Volatile private var sharesFetchedAt = 0L
+
+    private suspend fun fetchShareSettings(token: String) {
+        if (dao.kv(Kv.SHARES_REJECTED) != null) return
+        val current = JSONArray(api.getShareSettings(token)).toString()
+        db.withTransaction {
+            if (dao.kv(Kv.SHARES_DIRTY) == null && dao.kv(Kv.SHARES_REJECTED) == null) dao.putKv(KvEntity(Kv.SHARE_EMAILS, current))
+        }
+        sharesFetchedAt = System.currentTimeMillis()
+    }
+
+    /**
+     * Fetches default sharing now (the New list dialog, so a list isn't shared with someone removed on the web a moment
+     * ago). Offline, or with a local edit waiting, the phone's copy stands.
+     */
+    suspend fun refreshShareSettings() {
+        val token = dao.kv(Kv.TOKEN) ?: return
+        if (dao.kv(Kv.SESSION_LOST) != null || dao.kv(Kv.SHARES_DIRTY) != null) return
+        try {
+            withContext(Dispatchers.IO) { fetchShareSettings(token) }
+        } catch (offline: IOException) {
+            Log.i(TAG, "share settings not refreshed: ${offline.message}")
+        } catch (refused: HttpError) {
+            Log.i(TAG, "share settings not refreshed: ${refused.status}")
+        }
+    }
+
     private suspend fun push(token: String) {
         repeat(MAX_ROUNDS) {
             val lists = dao.dirtyLists(BATCH)
@@ -198,7 +225,7 @@ class SyncEngine(
                     when (afterPush(sentListRevs.getValue(entry.id), local?.localRev, entry is Answer.Gone, row?.deleted == true)) {
                         Apply.KEEP_LOCAL -> Unit
                         Apply.DELETE -> deleteListLocally(entry.id)
-                        Apply.REPLACE -> dao.upsertList(row!!.toEntity(local!!.localRev, local.sharedWith))
+                        Apply.REPLACE -> dao.upsertList(row!!.toEntity(local!!.localRev))
                     }
                 }
                 for (entry in answer.items) {
@@ -224,7 +251,7 @@ class SyncEngine(
                     when (afterPull(local?.dirty == true, list.deleted)) {
                         Apply.KEEP_LOCAL -> Unit
                         Apply.DELETE -> deleteListLocally(list.id)
-                        Apply.REPLACE -> dao.upsertList(list.toEntity(local?.localRev ?: 0, local?.sharedWith ?: "[]"))
+                        Apply.REPLACE -> dao.upsertList(list.toEntity(local?.localRev ?: 0))
                     }
                 }
                 for (item in changes.items) {

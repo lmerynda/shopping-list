@@ -124,7 +124,7 @@ private fun AppContent(app: AppViewModel, repository: Repository, sync: SyncEngi
 private fun ScreenContent(screen: Screen, app: AppViewModel, repository: Repository, sync: SyncEngine, api: SyncApi, theme: String?) {
     when (screen) {
         Screen.Home -> {
-            val vm: HomeViewModel = viewModel { HomeViewModel(repository) }
+            val vm: HomeViewModel = viewModel { HomeViewModel(repository, sync) }
             val state by vm.state.collectAsStateWithLifecycle()
             val message by app.message.collectAsStateWithLifecycle()
             LaunchedEffect(state.loaded, state.lists.size) {
@@ -141,6 +141,7 @@ private fun ScreenContent(screen: Screen, app: AppViewModel, repository: Reposit
                 onOpenSettings = { app.open(Screen.Settings) },
                 onSignIn = { app.open(Screen.SignIn) },
                 onCreateList = { vm.createList(it) },
+                onNewListOpened = { vm.refreshSharing() },
             )
         }
         is Screen.ListDetail -> {

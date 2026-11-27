@@ -70,6 +70,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onSignIn: () -> Unit,
     onCreateList: (String) -> Unit,
+    onNewListOpened: () -> Unit,
 ) {
     var creating by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
@@ -110,7 +111,7 @@ fun HomeScreen(
             }
         }
         ExtendedFloatingActionButton(
-            onClick = { creating = true },
+            onClick = { creating = true; onNewListOpened() },
             icon = { Icon(AppIcons.Add, null) },
             text = { Text("New list", style = MaterialTheme.typography.labelLarge) },
             containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -184,11 +185,12 @@ private fun AvatarButton(displayName: String?, attention: Boolean, onClick: () -
 /** "Shared by Ana · 3 to buy · 1 checked"; a list of mine says only its counts. */
 private fun listRowDetail(list: ListSummary, shared: Boolean): String {
     val parts = buildList {
-        if (shared) add("Shared by ${list.ownerName ?: "someone"}")
-        else sharedWithLabel(SyncEngine.parseEmails(list.sharedWith))?.let(::add)
+        // Counts first: they are what a shopper looks for, and a long address must not push them out of the line.
         if (list.activeCount > 0) add("${list.activeCount} to buy")
         if (list.completedCount > 0) add("${list.completedCount} checked")
         if (list.activeCount == 0 && list.completedCount == 0) add("Empty")
+        if (shared) add("Shared by ${list.ownerName ?: "someone"}")
+        else sharedWithLabel(SyncEngine.parseEmails(list.sharedWith), short = true)?.let(::add)
     }
     return parts.joinToString(" · ")
 }

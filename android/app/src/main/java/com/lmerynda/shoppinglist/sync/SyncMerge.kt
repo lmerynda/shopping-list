@@ -1,5 +1,6 @@
 package com.lmerynda.shoppinglist.sync
 
+import org.json.JSONArray
 import com.lmerynda.shoppinglist.db.ItemEntity
 import com.lmerynda.shoppinglist.db.ListEntity
 
@@ -26,9 +27,11 @@ fun afterPull(localDirty: Boolean, deleted: Boolean): Apply = when {
     else -> Apply.REPLACE
 }
 
-/** [sharedWith]: the local snapshot, kept so the owner still sees who a list made here was shared with. */
-fun RemoteList.toEntity(localRev: Long, sharedWith: String) =
-    ListEntity(id, name, ownerId, ownerName, createdAt, deleted = false, dirty = false, localRev = localRev, sharedWith = sharedWith)
+/** Who it is shared with comes from the server, so it is right for lists made anywhere (empty for a member). */
+fun RemoteList.toEntity(localRev: Long) = ListEntity(
+    id, name, ownerId, ownerName, createdAt, deleted = false, dirty = false, localRev = localRev,
+    sharedWith = JSONArray(shareEmails).toString(),
+)
 
 fun RemoteItem.toEntity(localRev: Long) = ItemEntity(
     id = id, listId = listId, name = name, normalizedName = normalizedName, categoryKey = categoryKey, status = status,

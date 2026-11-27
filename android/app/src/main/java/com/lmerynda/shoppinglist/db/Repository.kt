@@ -70,13 +70,18 @@ class Repository(
     fun items(listId: String): Flow<List<ItemEntity>> = dao.observeItems(listId)
 
     /** Returns the new list's id, or null when the name is empty or too long. */
-    suspend fun createList(name: String): String? {
+    /** [sharedWith]: who it is shared with, as the New list dialog showed it (empty when signed out). */
+    suspend fun createList(name: String, sharedWith: List<String>): String? {
         val trimmed = validListName(name) ?: return null
         val id = newId()
         db.withTransaction {
-            // Shared as default sharing stands now, even if it changes before the list reaches the server.
-            val sharedWith = dao.kv(Kv.SHARE_EMAILS) ?: "[]"
-            dao.insertList(ListEntity(id, trimmed, null, null, isoTimestamp(now()), deleted = false, dirty = true, localRev = 1, sharedWith = sharedWith))
+            // Shared with exactly the people the dialog named, even if defaults change before the list reaches the server.
+            dao.insertList(
+                ListEntity(
+                    id, trimmed, null, null, isoTimestamp(now()), deleted = false, dirty = true, localRev = 1,
+                    sharedWith = JSONArray(normalizeShareEmails(sharedWith)).toString(),
+                ),
+            )
         }
         sync.localChange()
         return id

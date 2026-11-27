@@ -88,14 +88,21 @@ data class HomeState(
     val itemsToBuy: Int get() = lists.sumOf { it.activeCount }
 }
 
-class HomeViewModel(private val repository: Repository) : ViewModel() {
+class HomeViewModel(private val repository: Repository, private val sync: SyncEngine) : ViewModel() {
     val state: StateFlow<HomeState> =
         combine(repository.listSummaries, repository.accountUserId, repository.displayName, syncStatus(repository), repository.shareEmails) {
             lists, userId, name, sync, emails ->
             HomeState(loaded = true, lists = lists, accountUserId = userId, displayName = name, sync = sync, shareEmails = emails)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeState())
 
-    fun createList(name: String) = viewModelScope.launch { repository.createList(name) }
+    /** The list is shared with the people the dialog showed (the state's default sharing), nobody when signed out. */
+    fun createList(name: String) = viewModelScope.launch {
+        val shown = state.value
+        repository.createList(name, if (shown.accountUserId != null) shown.shareEmails else emptyList())
+    }
+
+    /** The New list dialog opened: get current default sharing, so it names the right people. */
+    fun refreshSharing() = viewModelScope.launch { sync.refreshShareSettings() }
 }
 
 sealed interface ListState {

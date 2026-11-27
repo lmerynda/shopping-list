@@ -17,6 +17,8 @@ data class RemoteList(
     val ownerName: String,
     val createdAt: String,
     val deleted: Boolean,
+    /** Who the list is shared with; the server tells only the owner ([] for members). */
+    val shareEmails: List<String>,
 )
 
 data class RemoteItem(
@@ -140,6 +142,7 @@ class SyncApi(private val baseUrl: String, val http: OkHttpClient = defaultClien
             ownerName = json.getString("ownerName"),
             createdAt = json.getString("createdAt"),
             deleted = json.getBoolean("deleted"),
+            shareEmails = json.getJSONArray("shareEmails").strings(),
         )
 
         fun parseItem(json: JSONObject) = RemoteItem(

@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -209,43 +210,53 @@ private fun AccountRow(initial: String?, title: String, detail: String?) {
 @Composable
 private fun DefaultSharing(emails: List<String>, rejected: Boolean, onChange: (List<String>) -> Unit) {
     val full = emails.size >= MAX_SHARE_EMAILS
+    // A format error shows only after trying to add or leaving the field, not while the address is being typed.
+    var attempted by rememberSaveable { mutableStateOf(false) }
     var draft by rememberSaveable { mutableStateOf("") }
+    val duplicate = normalizeShareEmails(listOf(draft)).firstOrNull() in emails
+    val addable = isPlausibleEmail(draft) && !full && !duplicate
     Text(
         "Lists you create from now on are shared with these people. Lists you already have don't change.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 20.dp),
     )
+    // Top-aligned: the field grows when it shows a message, and the button stays level with its box.
     Row(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         val add = {
-            if (isPlausibleEmail(draft) && !full && normalizeShareEmails(listOf(draft)).first() !in emails) {
+            if (addable) {
                 onChange(normalizeShareEmails(emails + draft.trim()))
                 draft = ""
+                attempted = false
+            } else if (draft.isNotBlank()) {
+                attempted = true
             }
         }
         OutlinedTextField(
             value = draft,
-            onValueChange = { draft = it },
+            onValueChange = { draft = it; attempted = false },
             label = { Text("Email address") },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done, autoCorrectEnabled = false),
             keyboardActions = KeyboardActions(onDone = { add() }),
-            isError = draft.isNotBlank() && !isPlausibleEmail(draft) && !draft.trim().endsWith("@"),
+            isError = attempted && !isPlausibleEmail(draft),
             supportingText = when {
-                draft.isNotBlank() && !isPlausibleEmail(draft) && !draft.trim().endsWith("@") ->
-                    { { Text("Enter a full email address, like ana@example.com") } }
-                normalizeShareEmails(listOf(draft)).firstOrNull() in emails -> { { Text("Already added") } }
+                attempted && !isPlausibleEmail(draft) -> { { Text("Enter a full email address, like ana@example.com") } }
+                duplicate -> { { Text("Already added") } }
                 else -> null
             },
-            modifier = Modifier.weight(1f).testTag("share_email"),
+            modifier = Modifier
+                .weight(1f)
+                .onFocusChanged { if (!it.isFocused && draft.isNotBlank()) attempted = true }
+                .testTag("share_email"),
         )
         // The field's floating label sits above its box; the top padding centres the button on the box itself.
-        Button(onClick = add, enabled = isPlausibleEmail(draft) && !full, modifier = Modifier.padding(top = 8.dp).defaultMinSize(minHeight = 52.dp).testTag("add_share_email")) {
+        Button(onClick = add, enabled = addable, modifier = Modifier.padding(top = 8.dp).defaultMinSize(minHeight = 52.dp).testTag("add_share_email")) {
             Text("Add")
         }
     }

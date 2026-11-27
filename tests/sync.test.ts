@@ -250,6 +250,58 @@ describe("sync", () => {
     expect(new Set(reads).size).toBe(20);
   });
 
+  test("a reader never gets an item before its list, even while new lists are being made", async () => {
+    // Each push makes a list and its first item; a reader pulling meanwhile must see every list no later than its items.
+    const start = (await store.getChanges(wife, 0, 500)).cursor;
+    const writers = Array.from({ length: 15 }, (_, index) => {
+      const listId = randomUUID();
+      return store.pushChanges(
+        owner,
+        push({ lists: [{ id: listId, name: `L${index}`, createdAt: minutesAgo(1), deleted: false, shareEmails: ["wife@example.com"] }], items: [item(listId, "Milk")] }),
+      );
+    });
+    const seenLists = new Set<string>();
+    const orphans: string[] = [];
+    let cursor = start;
+    const reader = (async () => {
+      for (let round = 0; round < 40; round++) {
+        const page = await store.getChanges(wife, cursor, 500);
+        page.lists.forEach((list) => seenLists.add(list.id));
+        page.items.forEach((entry) => { if (!seenLists.has(entry.listId)) orphans.push(entry.listId); });
+        cursor = page.cursor;
+      }
+    })();
+    await Promise.all([...writers, reader]);
+    const rest = await store.getChanges(wife, cursor, 500);
+    rest.lists.forEach((list) => seenLists.add(list.id));
+    rest.items.forEach((entry) => { if (!seenLists.has(entry.listId)) orphans.push(entry.listId); });
+
+    expect(orphans).toEqual([]);
+    expect(seenLists.size).toBe(15);
+  });
+
+  test("the owner is told who a list is shared with; members are not", async () => {
+    const listId = await newList();
+    expect((await store.getChanges(owner, 0, 500)).lists.find((list) => list.id === listId)?.shareEmails).toEqual(["wife@example.com"]);
+    expect((await store.getChanges(wife, 0, 500)).lists.find((list) => list.id === listId)?.shareEmails).toEqual([]);
+  });
+
+  test("an exact replay changes nothing even when the device clock runs ahead", async () => {
+    // The phone's clock is an hour fast: its edit is clamped to server time on arrival.
+    const listId = await newList();
+    const ahead = new Date(Date.now() + 60 * 60_000).toISOString();
+    const milk = item(listId, "Milk", { createdAt: minutesAgo(10), updatedAt: minutesAgo(10) });
+    await store.pushChanges(owner, push({ items: [milk] }));
+    const checkedAhead = { ...milk, status: "completed" as const, updatedAt: ahead, completedAt: ahead };
+    await store.pushChanges(owner, push({ items: [checkedAhead] }));
+
+    // A partner re-adds it, then the phone's answer was lost and it sends the same check again.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await store.updateItem(wife, milk.id, { status: "active" });
+    await store.pushChanges(owner, push({ items: [checkedAhead] }));
+    expect((await store.getListState(owner, listId)).activeItems.map((row) => row.id)).toEqual([milk.id]);
+  });
+
   test("REST writes from the PWA show up in the changes feed too", async () => {
     const listId = await newList();
     const cursor = (await store.getChanges(owner, 0, 500)).cursor;

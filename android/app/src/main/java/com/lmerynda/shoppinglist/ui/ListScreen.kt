@@ -65,6 +65,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
@@ -215,7 +216,7 @@ private fun listSubtitle(loaded: ListState.Loaded): String? {
         loaded.completed.isNotEmpty() -> "All checked"
         else -> null
     }
-    val owner = if (loaded.mine) sharedWithLabel(SyncEngine.parseEmails(loaded.list.sharedWith)) else "Shared by ${loaded.list.ownerName ?: "someone"}"
+    val owner = if (loaded.mine) sharedWithLabel(SyncEngine.parseEmails(loaded.list.sharedWith), short = true) else "Shared by ${loaded.list.ownerName ?: "someone"}"
     return listOfNotNull(left, owner).joinToString(" · ").ifEmpty { null }
 }
 
@@ -416,7 +417,13 @@ private fun Composer(
                     modifier = Modifier.weight(1f).semantics { contentDescription = "Add an item" }.testTag("add_item_field"),
                     decorationBox = { inner ->
                         Box(contentAlignment = Alignment.CenterStart) {
-                            if (query.isEmpty()) Text("Add an item", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                            // The field itself is labelled "Add an item"; the placeholder isn't announced again.
+                            if (query.isEmpty()) {
+                                Text(
+                                    "Add an item", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge,
+                                    modifier = Modifier.clearAndSetSemantics {},
+                                )
+                            }
                             inner()
                         }
                     },

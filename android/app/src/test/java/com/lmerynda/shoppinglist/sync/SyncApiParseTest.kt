@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SyncApiParseTest {
-    private val listJson = """{"id":"5ce9ed0a-edf9-43eb-adf7-72f713d1b77e","name":"Żabka","ownerId":12,"ownerName":"Łukasz","createdAt":"2026-11-26T04:15:30.462Z","deleted":false,"version":3}"""
+    private val listJson = """{"id":"5ce9ed0a-edf9-43eb-adf7-72f713d1b77e","name":"Żabka","ownerId":12,"ownerName":"Łukasz","createdAt":"2026-11-26T04:15:30.462Z","deleted":false,"version":3,"shareEmails":["żona@example.com","ana@example.com"]}"""
     private val itemJson = """{"id":"2f3e3281-8687-4547-ba1d-ac6861c08c2d","listId":"5ce9ed0a-edf9-43eb-adf7-72f713d1b77e","name":"Jabłka","normalizedName":"jabłka","categoryKey":"other","status":"completed","createdAt":"2026-11-26T04:15:30.462Z","updatedAt":"2026-11-26T04:16:00.000Z","completedAt":"2026-11-26T04:16:00.000Z","deleted":true,"version":4}"""
 
     @Test fun parsesAPushAnswerWithRowsAndGone() {
@@ -15,6 +15,7 @@ class SyncApiParseTest {
         assertEquals("Żabka", list.row.name)
         assertEquals(12L, list.row.ownerId)
         assertEquals("Łukasz", list.row.ownerName)
+        assertEquals(listOf("żona@example.com", "ana@example.com"), list.row.shareEmails)
         assertEquals(Answer.Gone("a"), answer.lists[1])
         val item = (answer.items[0] as Answer.Row).row
         assertEquals("Jabłka", item.name)

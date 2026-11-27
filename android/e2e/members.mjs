@@ -165,7 +165,7 @@ await typeText('share_email', partnerEmail.toUpperCase());
 // The same address in another case is already there: the field says so and nothing is added.
 adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); // the keyboard covers the message under the field
 await waitFor('already added', n => screenText(n).includes('Already added'));
-tap('add_share_email');
+assert.equal(control('add_share_email').enabled, false, 'a duplicate cannot be added');
 await clearText('share_email');
 await typeText('share_email', `extra${tag}@example.com`);
 tap('add_share_email');
@@ -194,7 +194,7 @@ const names = ['Jabłka', 'Żółty ser', 'Crème fraîche', 'Item 2', 'Item 10'
 for (const name of names) {
   await call(`/api/lists/${listId}/items`, {token: partner.token, method: 'POST', body: {id: randomUUID(), name}});
 }
-ns = await waitFor('Partner list with 6 items', n => textOf('list_detail_Partner list', n) === 'Shared by Partner · 6 to buy', 8000);
+ns = await waitFor('Partner list with 6 items', n => textOf('list_detail_Partner list', n) === '6 to buy · Shared by Partner', 8000);
 console.log(`  on home ${Date.now() - started} ms after the partner created it`);
 await openList('Partner list');
 ns = await waitFor('six items', n => itemOrder(n).length === 6);

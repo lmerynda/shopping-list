@@ -43,6 +43,8 @@ export type SyncList = {
   createdAt: string;
   deleted: boolean;
   version: number;
+  /** Who the list is shared with: told to its owner only (members get []). */
+  shareEmails: string[];
 };
 
 export type SyncItem = {
@@ -77,6 +79,7 @@ type SyncListRecord = {
   createdat: Date;
   deletedat: Date | null;
   version: string;
+  shareemails: string[];
 };
 
 type SyncItemRecord = {
@@ -95,7 +98,9 @@ type SyncItemRecord = {
 
 const SYNC_LIST_SELECT = `
   SELECT shopping_lists.id, shopping_lists.name, shopping_lists.owner_id AS ownerId, owner.display_name AS ownerName,
-         shopping_lists.created_at AS createdAt, shopping_lists.deleted_at AS deletedAt, shopping_lists.version
+         shopping_lists.created_at AS createdAt, shopping_lists.deleted_at AS deletedAt, shopping_lists.version,
+         ARRAY(SELECT list_shares.email FROM list_shares WHERE list_shares.list_id = shopping_lists.id ORDER BY list_shares.email)
+           AS shareEmails
   FROM shopping_lists JOIN users owner ON owner.id = shopping_lists.owner_id`;
 
 const SYNC_ITEM_SELECT = `
@@ -104,7 +109,8 @@ const SYNC_ITEM_SELECT = `
          items.completed_at AS completedAt, items.deleted_at AS deletedAt, items.version
   FROM items`;
 
-function mapSyncList(row: SyncListRecord): SyncList {
+/** [viewerId]: only the owner is told who the list is shared with. */
+function mapSyncList(row: SyncListRecord, viewerId: number): SyncList {
   return {
     id: row.id,
     name: row.name,
@@ -113,6 +119,7 @@ function mapSyncList(row: SyncListRecord): SyncList {
     createdAt: row.createdat.toISOString(),
     deleted: row.deletedat !== null,
     version: Number(row.version),
+    shareEmails: row.ownerid === viewerId ? row.shareemails : [],
   };
 }
 
@@ -488,13 +495,13 @@ export class AppStore {
         }
         await this.insertItemRow(db, {
           id: itemId, listId, name: trimmed, status: "active", createdAt: timestamp, updatedAt: timestamp, completedAt: null,
-          deletedAt: timestamp, mergedInto: existing.id,
+          deletedAt: timestamp, mergedInto: existing.id, clientUpdatedAt: null,
         });
         return existing.id;
       }
       await this.insertItemRow(db, {
         id: itemId, listId, name: trimmed, status: "active", createdAt: timestamp, updatedAt: timestamp, completedAt: null,
-        deletedAt: null, mergedInto: null,
+        deletedAt: null, mergedInto: null, clientUpdatedAt: null,
       });
       return itemId;
     });
@@ -520,17 +527,19 @@ export class AppStore {
     row: {
       id: string; listId: string; name: string; status: "active" | "completed"; createdAt: string; updatedAt: string;
       completedAt: string | null; deletedAt: string | null; mergedInto: string | null;
+      /** The pushing device's own updatedAt; null for the PWA's adds, which carry no device time. */
+      clientUpdatedAt: string | null;
     },
   ) {
     await db.query(
       `
-        INSERT INTO items (id, list_id, name, normalized_name, category_key, status, created_at, updated_at, completed_at, deleted_at, merged_into)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        INSERT INTO items (id, list_id, name, normalized_name, category_key, status, created_at, updated_at, completed_at, deleted_at, merged_into, client_updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         ON CONFLICT (id) DO NOTHING
       `,
       [
         row.id, row.listId, row.name, normalizeItemName(row.name), this.resolveCategory(row.name), row.status, row.createdAt,
-        row.updatedAt, row.completedAt, row.deletedAt, row.mergedInto,
+        row.updatedAt, row.completedAt, row.deletedAt, row.mergedInto, row.clientUpdatedAt,
       ],
     );
   }
@@ -726,7 +735,7 @@ export class AppStore {
       const items: SyncPushResult["items"] = [];
 
       for (const list of push.lists) {
-        let row = await this.syncListRow(db, list.id);
+        let row = await this.syncListRow(db, list.id, userId);
         if (!row) {
           if (list.deleted) {
             lists.push({ id: list.id, gone: true });
@@ -734,7 +743,7 @@ export class AppStore {
           }
           await this.insertList(db, userId, list.id, list.name, clamp(list.createdAt), list.shareEmails);
           touched.add(list.id);
-          row = (await this.syncListRow(db, list.id))!;
+          row = (await this.syncListRow(db, list.id, userId))!;
         } else if (!(await this.canSeeList(db, row, userId, email))) {
           lists.push({ id: list.id, gone: true });
           continue;
@@ -743,13 +752,13 @@ export class AppStore {
           await db.query("DELETE FROM items WHERE list_id = $1", [list.id]);
           await db.query("DELETE FROM list_item_history WHERE list_id = $1", [list.id]);
           touched.add(list.id);
-          row = (await this.syncListRow(db, list.id))!;
+          row = (await this.syncListRow(db, list.id, userId))!;
         }
         lists.push(row);
       }
 
       for (const item of push.items) {
-        const list = await this.syncListRow(db, item.listId);
+        const list = await this.syncListRow(db, item.listId, userId);
         if (!list || list.deleted || !(await this.canSeeList(db, list, userId, email))) {
           items.push({ id: item.id, gone: true });
           continue;
@@ -780,35 +789,38 @@ export class AppStore {
           }
           await this.insertItemRow(db, {
             id: item.id, listId: item.listId, name, status: item.status, createdAt: clamp(item.createdAt), updatedAt, completedAt,
-            deletedAt: same ? serverNow.toISOString() : null, mergedInto: same?.id ?? null,
+            deletedAt: same ? serverNow.toISOString() : null, mergedInto: same?.id ?? null, clientUpdatedAt: item.updatedAt,
           });
           await this.recordItemHistory(db, userId, item.listId, name, updatedAt);
           touched.add(item.listId);
+        } else if (await this.isReplay(db, item.id, item.updatedAt)) {
+          // The same edit again (a lost answer, a retry): nothing changes, whatever the device clock says.
         } else if (existing.deleted) {
-          // An id that merged into another item: a newer edit under it (its device never heard of the merge) goes to
-          // the surviving item; an exact replay or an older edit changes nothing.
+          // An id that merged into another item: a newer edit under it (its device never heard of the merge) checks or
+          // re-adds the surviving item (its name stays); an older edit changes nothing.
           const merged = await db.query<{ merged_into: string | null }>("SELECT merged_into FROM items WHERE id = $1", [item.id]);
           const target = merged.rows[0]?.merged_into;
           const survivor = target ? await this.syncItemRow(db, target) : null;
           if (survivor && !survivor.deleted && Date.parse(updatedAt) > Date.parse(survivor.updatedAt)) {
-            await db.query("UPDATE items SET status = $2, completed_at = $3, name = $4, updated_at = $5 WHERE id = $1", [
+            await db.query("UPDATE items SET status = $2, completed_at = $3, updated_at = $4 WHERE id = $1", [
               survivor.id,
               item.status,
               completedAt,
-              name,
               updatedAt,
             ]);
             touched.add(item.listId);
           }
+          await db.query("UPDATE items SET client_updated_at = $2 WHERE id = $1", [item.id, item.updatedAt]);
         } else if (Date.parse(updatedAt) > Date.parse(existing.updatedAt)) {
           // Last edit wins, by edit time.
           await db.query(
             `
               UPDATE items
-              SET name = $2, normalized_name = $3, category_key = $4, status = $5, updated_at = $6, completed_at = $7
+              SET name = $2, normalized_name = $3, category_key = $4, status = $5, updated_at = $6, completed_at = $7,
+                  client_updated_at = $8
               WHERE id = $1
             `,
-            [item.id, name, normalized, this.resolveCategory(name), item.status, updatedAt, completedAt],
+            [item.id, name, normalized, this.resolveCategory(name), item.status, updatedAt, completedAt, item.updatedAt],
           );
           touched.add(item.listId);
         }
@@ -821,20 +833,37 @@ export class AppStore {
 
   /** Lists and items the account can see whose version is above `since`, oldest first. */
   async getChanges(userId: number, since: number, limit: number): Promise<SyncChanges> {
-    const email = await this.userEmail(this.db, userId);
+    // Lists and items from one snapshot: read separately, a new list and its first item committed between the two reads
+    // could deliver the item, move the cursor past the list, and never deliver the list.
+    const client = await this.db.connect();
+    try {
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      const changes = await this.readChanges(client, userId, since, limit);
+      await client.query("COMMIT");
+      return changes;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  private async readChanges(db: Queryable, userId: number, since: number, limit: number): Promise<SyncChanges> {
+    const email = await this.userEmail(db, userId);
     const access = `(shopping_lists.owner_id = $1
       OR EXISTS (SELECT 1 FROM list_shares WHERE list_shares.list_id = shopping_lists.id AND list_shares.email = $2))`;
-    const listRows = await this.db.query<SyncListRecord>(
+    const listRows = await db.query<SyncListRecord>(
       `${SYNC_LIST_SELECT} WHERE shopping_lists.version > $3 AND ${access} ORDER BY shopping_lists.version LIMIT $4`,
       [userId, email, since, limit + 1],
     );
-    const itemRows = await this.db.query<SyncItemRecord>(
+    const itemRows = await db.query<SyncItemRecord>(
       `${SYNC_ITEM_SELECT} JOIN shopping_lists ON shopping_lists.id = items.list_id
        WHERE items.version > $3 AND ${access} ORDER BY items.version LIMIT $4`,
       [userId, email, since, limit + 1],
     );
     const merged = [
-      ...listRows.rows.map((row) => ({ kind: "list" as const, row: mapSyncList(row) })),
+      ...listRows.rows.map((row) => ({ kind: "list" as const, row: mapSyncList(row, userId) })),
       ...itemRows.rows.map((row) => ({ kind: "item" as const, row: mapSyncItem(row) })),
     ].sort((left, right) => left.row.version - right.row.version);
     const page = merged.slice(0, limit);
@@ -870,9 +899,16 @@ export class AppStore {
     return (share.rowCount ?? 0) > 0;
   }
 
-  private async syncListRow(db: Queryable, listId: string): Promise<SyncList | null> {
+  private async syncListRow(db: Queryable, listId: string, viewerId: number): Promise<SyncList | null> {
     const result = await db.query<SyncListRecord>(`${SYNC_LIST_SELECT} WHERE shopping_lists.id = $1`, [listId]);
-    return result.rows[0] ? mapSyncList(result.rows[0]) : null;
+    return result.rows[0] ? mapSyncList(result.rows[0], viewerId) : null;
+  }
+
+  /** Whether this device already sent exactly this edit of the item (its own updatedAt, before clamping). */
+  private async isReplay(db: Queryable, itemId: string, clientUpdatedAt: string) {
+    const row = await db.query<{ client_updated_at: Date | null }>("SELECT client_updated_at FROM items WHERE id = $1", [itemId]);
+    const last = row.rows[0]?.client_updated_at;
+    return last != null && last.getTime() === Date.parse(clientUpdatedAt);
   }
 
   private async syncItemRow(db: Queryable, itemId: string): Promise<SyncItem | null> {

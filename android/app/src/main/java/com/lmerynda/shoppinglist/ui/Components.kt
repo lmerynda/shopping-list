@@ -50,10 +50,10 @@ import kotlinx.coroutines.delay
 @OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.exposeTestTags(): Modifier = semantics { testTagsAsResourceId = true }
 
-/** "Shared with ana@example.com", "Shared with 2 people"; null when nobody. */
-fun sharedWithLabel(emails: List<String>): String? = when (emails.size) {
+/** "Shared with ana@example.com" ("Shared with ana" when [short], for one-line rows), "Shared with 2 people"; null when nobody. */
+fun sharedWithLabel(emails: List<String>, short: Boolean = false): String? = when (emails.size) {
     0 -> null
-    1 -> "Shared with ${emails[0]}"
+    1 -> "Shared with ${if (short) emails[0].substringBefore('@') else emails[0]}"
     else -> "Shared with ${emails.size} people"
 }
 
@@ -192,7 +192,7 @@ fun SyncStatusLine(status: SyncStatus, onSignIn: () -> Unit) {
                     Modifier
                 },
             )
-            .defaultMinSize(minHeight = 44.dp)
+            .defaultMinSize(minHeight = if (status.sessionLost) 48.dp else 44.dp)
             .padding(horizontal = 14.dp, vertical = 8.dp)
             .semantics { liveRegion = LiveRegionMode.Polite }
             .testTag("sync_status"),
