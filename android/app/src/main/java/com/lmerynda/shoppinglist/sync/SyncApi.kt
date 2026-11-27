@@ -5,6 +5,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -66,31 +67,31 @@ class SyncApi(private val baseUrl: String, val http: OkHttpClient = defaultClien
 
     fun requestCode(email: String, displayName: String): String? {
         val body = JSONObject().put("email", email).put("displayName", displayName)
-        val answer = call("POST", "/api/auth/request-code", null, body)
-        return answer.optString("devCode").takeIf { it.isNotEmpty() }
+        return call("POST", "/api/auth/request-code", null, body) { it.optString("devCode").takeIf { code -> code.isNotEmpty() } }
     }
 
     fun verify(email: String, code: String): SignedIn {
-        val answer = call("POST", "/api/auth/verify", null, JSONObject().put("email", email).put("code", code))
-        return SignedIn(answer.getString("token"), parseAccount(answer.getJSONObject("session")))
+        return call("POST", "/api/auth/verify", null, JSONObject().put("email", email).put("code", code)) { answer ->
+            SignedIn(answer.getString("token"), parseAccount(answer.getJSONObject("session")))
+        }
     }
 
-    fun session(token: String): Account = parseAccount(call("GET", "/api/session", token, null))
+    fun session(token: String): Account = call("GET", "/api/session", token, null, read = ::parseAccount)
 
     fun getShareSettings(token: String): List<String> =
-        call("GET", "/api/share-settings", token, null).getJSONArray("emails").strings()
+        call("GET", "/api/share-settings", token, null) { it.getJSONArray("emails").strings() }
 
     /**
      * The same, giving up after [limitMillis] in all (connect, a stalled server, the read): the New list dialog waits on
      * it. A coroutine timeout can't stop OkHttp's blocking call, so the cap is on the call; it throws an IOException.
      */
     fun getShareSettingsQuickly(token: String, limitMillis: Long): List<String> =
-        call("GET", "/api/share-settings", token, null, http.newBuilder().callTimeout(limitMillis, TimeUnit.MILLISECONDS).build())
-            .getJSONArray("emails").strings()
+        call("GET", "/api/share-settings", token, null, http.newBuilder().callTimeout(limitMillis, TimeUnit.MILLISECONDS).build()) {
+            it.getJSONArray("emails").strings()
+        }
 
     fun putShareSettings(token: String, emails: List<String>): List<String> {
-        val answer = call("PUT", "/api/share-settings", token, JSONObject().put("emails", JSONArray(emails)))
-        return answer.getJSONArray("emails").strings()
+        return call("PUT", "/api/share-settings", token, JSONObject().put("emails", JSONArray(emails))) { it.getJSONArray("emails").strings() }
     }
 
     fun push(token: String, deviceId: String, lists: List<PushList>, items: List<PushItem>): PushAnswer {
@@ -110,15 +111,27 @@ class SyncApi(private val baseUrl: String, val http: OkHttpClient = defaultClien
                     .put("createdAt", it.createdAt).put("updatedAt", it.updatedAt).put("completedAt", it.completedAt ?: JSONObject.NULL)
                     .put("rev", it.rev)
             }))
-        return parsePushAnswer(call("POST", "/api/sync/push", token, body))
+        return call("POST", "/api/sync/push", token, body, read = ::parsePushAnswer)
     }
 
     fun changes(token: String, since: Long, limit: Int = 500): Changes =
-        parseChanges(call("GET", "/api/sync/changes?since=$since&limit=$limit", token, null))
+        call("GET", "/api/sync/changes?since=$since&limit=$limit", token, null, read = ::parseChanges)
 
     fun webSocketUrl(token: String) = baseUrl.replaceFirst("http", "ws") + "/ws?token=" + token
 
-    private fun call(method: String, path: String, token: String?, body: JSONObject?, client: OkHttpClient = http): JSONObject {
+    /**
+     * Sends the request and reads the answer with [read]. An answer that isn't what the API sends (not JSON, a field
+     * missing: a proxy or captive portal) is an IOException like a network failure, so the callers' offline and retry
+     * paths handle it instead of the app crashing on a JSONException.
+     */
+    private fun <T> call(
+        method: String,
+        path: String,
+        token: String?,
+        body: JSONObject?,
+        client: OkHttpClient = http,
+        read: (JSONObject) -> T,
+    ): T {
         val request = Request.Builder().url(baseUrl + path).apply {
             token?.let { header("Authorization", "Bearer $it") }
             method(method, body?.toString()?.toRequestBody(JSON))
@@ -129,7 +142,11 @@ class SyncApi(private val baseUrl: String, val http: OkHttpClient = defaultClien
                 val message = runCatching { JSONObject(text).opt("error")?.toString() }.getOrNull() ?: "Request failed"
                 throw HttpError(response.code, message)
             }
-            return if (text.isEmpty()) JSONObject() else JSONObject(text)
+            try {
+                return read(if (text.isEmpty()) JSONObject() else JSONObject(text))
+            } catch (unexpected: JSONException) {
+                throw IOException("Unexpected answer from the server for $method $path", unexpected)
+            }
         }
     }
 
