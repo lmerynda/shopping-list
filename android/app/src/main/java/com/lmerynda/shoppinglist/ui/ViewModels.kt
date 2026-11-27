@@ -251,6 +251,8 @@ data class SignInState(
      * data, unsynced edits included, which only an explicit sign-out (with its warning) may do.
      */
     val recoveringEmail: String? = null,
+    /** Bumped each time the server refuses a code: that code is cleared; after a network failure it stays, to retry. */
+    val codeRefused: Int = 0,
 ) {
     enum class Step { REQUEST, VERIFY }
     enum class Busy { SENDING, VERIFYING }
@@ -307,15 +309,17 @@ class SignInViewModel(private val api: SyncApi, private val sync: SyncEngine, pr
         if (state.value.busy != null) return
         state.value = state.value.copy(busy = busy, error = null)
         viewModelScope.launch {
+            var refused = false
             val error = try {
                 withContext(Dispatchers.IO) { block() }
                 null
             } catch (failure: HttpError) {
-                if (failure.message == "Invalid code") "That code didn't work. Check it and try again." else failure.message
+                refused = failure.message == "Invalid code"
+                if (refused) "That code didn't work. Check it and try again." else failure.message
             } catch (failure: IOException) {
-                "Can't reach the server. Your lists still work on this phone."
+                "Can't reach the server. Check your connection and tap Sign in again."
             }
-            state.value = state.value.copy(busy = null, error = error)
+            state.value = state.value.copy(busy = null, error = error, codeRefused = state.value.codeRefused + if (refused) 1 else 0)
             if (error == null) onSuccess()
         }
     }

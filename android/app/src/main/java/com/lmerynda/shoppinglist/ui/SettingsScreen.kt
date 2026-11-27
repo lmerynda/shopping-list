@@ -407,8 +407,9 @@ fun SignInScreen(
                 SignInState.Step.VERIFY -> {
                     val focus = remember { FocusRequester() }
                     LaunchedEffect(state.codeRequest) { focus.requestFocus() }
-                    // A refused code is cleared, so the next try is typed fresh; the error stays until then.
-                    LaunchedEffect(state.error) { if (state.error != null) code = "" }
+                    // A code the server refused is cleared, so the next try is typed fresh (the error stays until then). After
+                    // a network failure the code stays: Sign in tries it again without another trip to the email.
+                    LaunchedEffect(state.codeRefused) { if (state.codeRefused > 0) code = "" }
                     Text("Check your email", style = MaterialTheme.typography.titleMedium)
                     Column {
                         Text("Enter the code sent to", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
