@@ -42,6 +42,8 @@ step('create list "Weekend"; being the only list, it opens by itself');
 tap('new_list');
 await waitForControl('list_name');
 assert.equal(control('create_list').enabled, false, 'Create list is disabled while the name is empty');
+// The dialog says who will see the list: not signed in, nobody but this phone.
+assert.equal(textOf('new_list_sharing'), 'Kept on this phone. Sign in to share lists.');
 await typeText('list_name', 'Weekend');
 shot('02-create-dialog');
 tap('create_list');

@@ -126,7 +126,16 @@ fun HomeScreen(
         ) { data -> Snackbar(data, shape = RoundedCornerShape(16.dp)) }
     }
     if (creating) {
-        CreateListDialog(onDismiss = { creating = false }, onCreate = { name -> creating = false; onCreateList(name) })
+        CreateListDialog(
+            sharing = when {
+                state.accountUserId == null -> "Kept on this phone. Sign in to share lists."
+                state.shareEmails.isEmpty() -> "Only you will see it."
+                state.shareEmails.size == 1 -> "Shared with ${state.shareEmails[0]}"
+                else -> "Shared with ${state.shareEmails.size} people"
+            },
+            onDismiss = { creating = false },
+            onCreate = { name -> creating = false; onCreateList(name) },
+        )
     }
 }
 
@@ -209,7 +218,7 @@ private fun ListRow(list: ListSummary, accountUserId: Long?, onClick: () -> Unit
 }
 
 @Composable
-private fun CreateListDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
+private fun CreateListDialog(sharing: String, onDismiss: () -> Unit, onCreate: (String) -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
     val valid = validListName(name) != null
     val focus = remember { FocusRequester() }
@@ -219,6 +228,7 @@ private fun CreateListDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) 
         modifier = Modifier.exposeTestTags(),
         title = { Text("New list") },
         text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
@@ -230,6 +240,9 @@ private fun CreateListDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) 
                 keyboardActions = KeyboardActions(onDone = { if (valid) onCreate(name) }),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("list_name"),
             )
+            // Who will see it, decided now (default sharing in Settings): a privacy choice made visible.
+            Text(sharing, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("new_list_sharing"))
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("cancel")) { Text("Cancel") } },
         confirmButton = {

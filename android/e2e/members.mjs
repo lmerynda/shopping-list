@@ -154,6 +154,10 @@ assert.equal(textOf('account_name', ns), 'Me');
 await typeText('share_email', 'nope@');
 assert.equal(control('add_share_email').enabled, false, 'implausible share email');
 await clearText('share_email');
+// The server's rule: a one-letter top-level domain is refused here too, so it never stalls sync.
+await typeText('share_email', 'ana@example.c');
+assert.equal(control('add_share_email').enabled, false, 'an address the server would refuse');
+await clearText('share_email');
 await typeText('share_email', partnerEmail);
 tap('add_share_email');
 await waitForControl(`remove_${partnerEmail}`);

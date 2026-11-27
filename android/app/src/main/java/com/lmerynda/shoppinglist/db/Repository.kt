@@ -54,12 +54,14 @@ class Repository(
     val sessionLost: Flow<Boolean> = dao.observeKv(Kv.SESSION_LOST).map { it != null }
     val shareEmails: Flow<List<String>> = dao.observeKv(Kv.SHARE_EMAILS).map { SyncEngine.parseEmails(it.orEmpty()) }
     val unsyncedCount: Flow<Int> = dao.observeUnsyncedCount()
+    val sharesRejected: Flow<Boolean> = dao.observeKv(Kv.SHARES_REJECTED).map { it != null }
 
     /** Default sharing for new lists; kept locally and sent before the next push (works offline). */
     suspend fun setShareEmails(emails: List<String>) {
         db.withTransaction {
             dao.putKv(KvEntity(Kv.SHARE_EMAILS, JSONArray(normalizeShareEmails(emails)).toString()))
             dao.putKv(KvEntity(Kv.SHARES_DIRTY, "1"))
+            dao.deleteKv(Kv.SHARES_REJECTED)
         }
         sync.localChange()
     }

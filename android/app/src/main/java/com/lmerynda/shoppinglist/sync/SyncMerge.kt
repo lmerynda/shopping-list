@@ -34,7 +34,8 @@ fun RemoteItem.toEntity(localRev: Long) = ItemEntity(
     createdAt = createdAt, updatedAt = updatedAt, completedAt = completedAt, deleted = false, dirty = false, localRev = localRev,
 )
 
-fun ListEntity.toPush() = PushList(id, name, createdAt, deleted, SyncEngine.parseEmails(sharedWith))
+// Only addresses the server accepts: one it refuses would fail the whole push.
+fun ListEntity.toPush() = PushList(id, name, createdAt, deleted, SyncEngine.parseEmails(sharedWith).filter(::isPlausibleEmail))
 
 fun ItemEntity.toPush() = PushItem(id, listId, name, status, createdAt, updatedAt, completedAt)
 
@@ -42,9 +43,17 @@ fun ItemEntity.toPush() = PushItem(id, listId, name, status, createdAt, updatedA
 fun normalizeShareEmails(emails: List<String>): List<String> =
     emails.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct().sorted()
 
-private val EMAIL = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")
+/**
+ * zod's email pattern (`z.email()` on the server, zod 4.6), so the app accepts exactly what the server will: an address
+ * the server refuses would otherwise sit in default sharing and fail every sync. SyncMergeTest checks the same cases.
+ */
+private val EMAIL = Regex("^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$")
 
-fun isPlausibleEmail(email: String) = EMAIL.matches(email.trim())
+/** The server's limits: 254 characters an address, 20 people in default sharing. */
+const val MAX_EMAIL_LENGTH = 254
+const val MAX_SHARE_EMAILS = 20
+
+fun isPlausibleEmail(email: String) = email.trim().let { it.length <= MAX_EMAIL_LENGTH && EMAIL.matches(it) }
 
 /** Backoff after a failed sync: 1 s doubling, capped at 30 s. */
 fun backoffMillis(failures: Int): Long = if (failures <= 0) 0 else minOf(30_000L, 1_000L shl minOf(failures - 1, 5))

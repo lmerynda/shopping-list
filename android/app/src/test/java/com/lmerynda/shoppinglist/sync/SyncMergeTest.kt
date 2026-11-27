@@ -40,13 +40,24 @@ class SyncMergeTest {
         assertEquals(emptyList<String>(), normalizeShareEmails(emptyList()))
     }
 
-    @Test fun emailPlausibility() {
-        assertTrue(isPlausibleEmail("wife@example.com"))
-        assertTrue(isPlausibleEmail(" żona@przykład.pl "))
-        assertFalse(isPlausibleEmail(""))
-        assertFalse(isPlausibleEmail("wife"))
-        assertFalse(isPlausibleEmail("wife@example"))
-        assertFalse(isPlausibleEmail("a b@example.com"))
+    /** The same verdicts as the server's `z.email()` (checked with zod 4.6.7), so nothing typed here is refused there. */
+    @Test fun emailPlausibilityMatchesTheServer() {
+        for (good in listOf("wife@example.com", " ANA@EXAMPLE.COM ", "a.b+c@x.io", "ana@example.co", "o'neil@example.com")) {
+            assertTrue(good, isPlausibleEmail(good))
+        }
+        val bad = listOf(
+            "", "wife", "wife@example", "a b@example.com", "ana@example.c", "a..b@x.io", ".a@x.io", "ana@ex_ample.com",
+            "jabłka@x.pl", "żona@przykład.pl", "a@" + "b".repeat(250) + ".com",
+        )
+        for (address in bad) assertFalse(address, isPlausibleEmail(address))
+    }
+
+    @Test fun aListPushesOnlyAddressesTheServerAccepts() {
+        val list = com.lmerynda.shoppinglist.db.ListEntity(
+            "id", "Weekend", null, null, "2026-11-26T10:00:00.000Z", deleted = false, dirty = true, localRev = 1,
+            sharedWith = """["ana@example.com","ana@example.c"]""",
+        )
+        assertEquals(listOf("ana@example.com"), list.toPush().shareEmails)
     }
 
     @Test fun backoffDoublesAndCaps() {

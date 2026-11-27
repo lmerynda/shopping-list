@@ -148,7 +148,20 @@ class SyncEngine(
     private suspend fun pushShareSettings(token: String) {
         if (dao.kv(Kv.SHARES_DIRTY) == null) return
         val sent = dao.kv(Kv.SHARE_EMAILS).orEmpty()
-        val saved = api.putShareSettings(token, parseEmails(sent))
+        val saved = try {
+            api.putShareSettings(token, parseEmails(sent))
+        } catch (refused: HttpError) {
+            if (refused.status != 400) throw refused
+            // The server won't take this list of people. Say so in Settings and go on with lists and items; trying
+            // again would fail the same way until the user edits it.
+            db.withTransaction {
+                if (dao.kv(Kv.SHARE_EMAILS).orEmpty() == sent) {
+                    dao.putKv(KvEntity(Kv.SHARES_REJECTED, "1"))
+                    dao.deleteKv(Kv.SHARES_DIRTY)
+                }
+            }
+            return
+        }
         db.withTransaction {
             // An edit made meanwhile stays dirty for the next round.
             if (dao.kv(Kv.SHARE_EMAILS).orEmpty() == sent) {

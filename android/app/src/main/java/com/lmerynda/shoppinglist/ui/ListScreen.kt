@@ -176,8 +176,9 @@ fun ListScreen(
             }
         }
         // In the column, not over the list: while it shows, the list gives it room instead of hiding rows under it.
-        SnackbarHost(snackbar, Modifier.padding(horizontal = 16.dp).testTag("snackbar")) { data ->
-            Snackbar(data, shape = RoundedCornerShape(16.dp), modifier = Modifier.padding(bottom = 8.dp))
+        // Snackbar adds its own 12dp, so 4dp here puts its edges on the cards' 16dp gutter.
+        SnackbarHost(snackbar, Modifier.padding(horizontal = 4.dp).testTag("snackbar")) { data ->
+            Snackbar(data, shape = RoundedCornerShape(16.dp))
         }
         Composer(query, suggestions, enabled = loaded != null, onQueryChange, onAdd)
     }
@@ -359,7 +360,7 @@ private fun Composer(
                         Box(
                             Modifier
                                 .minimumInteractiveComponentSize()
-                                .clickable(onClickLabel = "Add ${suggestion.name}") { onAdd(suggestion.name) }
+                                .clickable(onClickLabel = "Add ${suggestion.name}", role = Role.Button) { onAdd(suggestion.name) }
                                 .testTag("suggestion_${suggestion.name}"),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -412,7 +413,7 @@ private fun Composer(
                         .size(48.dp)
                         .clip(CircleShape)
                         .background(if (canAdd) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest)
-                        .clickable(enabled = canAdd, onClickLabel = "Add item") { onAdd(query) }
+                        .clickable(enabled = canAdd, role = Role.Button) { onAdd(query) }
                         .testTag("add_item_submit"),
                     contentAlignment = Alignment.Center,
                 ) {

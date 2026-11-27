@@ -82,14 +82,17 @@ data class HomeState(
     val accountUserId: Long? = null,
     val displayName: String? = null,
     val sync: SyncStatus = NoSyncStatus,
+    /** Who a list made now is shared with (default sharing). */
+    val shareEmails: List<String> = emptyList(),
 ) {
     val itemsToBuy: Int get() = lists.sumOf { it.activeCount }
 }
 
 class HomeViewModel(private val repository: Repository) : ViewModel() {
     val state: StateFlow<HomeState> =
-        combine(repository.listSummaries, repository.accountUserId, repository.displayName, syncStatus(repository)) { lists, userId, name, sync ->
-            HomeState(loaded = true, lists = lists, accountUserId = userId, displayName = name, sync = sync)
+        combine(repository.listSummaries, repository.accountUserId, repository.displayName, syncStatus(repository), repository.shareEmails) {
+            lists, userId, name, sync, emails ->
+            HomeState(loaded = true, lists = lists, accountUserId = userId, displayName = name, sync = sync, shareEmails = emails)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeState())
 
     fun createList(name: String) = viewModelScope.launch { repository.createList(name) }
@@ -168,6 +171,7 @@ data class SettingsState(
     val sessionLost: Boolean = false,
     val shareEmails: List<String> = emptyList(),
     val unsyncedCount: Int = 0,
+    val sharesRejected: Boolean = false,
 )
 
 class SettingsViewModel(private val repository: Repository, private val sync: SyncEngine) : ViewModel() {
@@ -175,9 +179,10 @@ class SettingsViewModel(private val repository: Repository, private val sync: Sy
         SettingsState(id, name, email, lost)
     }
 
-    val state: StateFlow<SettingsState> = combine(account, repository.shareEmails, repository.unsyncedCount) { state, emails, unsynced ->
-        state.copy(shareEmails = emails, unsyncedCount = unsynced)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsState())
+    val state: StateFlow<SettingsState> =
+        combine(account, repository.shareEmails, repository.unsyncedCount, repository.sharesRejected) { state, emails, unsynced, rejected ->
+            state.copy(shareEmails = emails, unsyncedCount = unsynced, sharesRejected = rejected)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsState())
 
     fun setShareEmails(emails: List<String>) {
         viewModelScope.launch { repository.setShareEmails(emails) }

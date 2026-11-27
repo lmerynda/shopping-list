@@ -128,12 +128,20 @@ describe("sync", () => {
     expect(state.activeItems.map((entry) => entry.id)).toEqual([first.id]);
   });
 
-  test("a completed item with the same name as an active one is kept", async () => {
+  test("a new checked item of a name that is to buy merges into it; the newer edit decides", async () => {
     const listId = await newList();
-    await store.pushChanges(owner, push({ items: [item(listId, "Milk")] }));
-    const done = item(listId, "milk", { status: "completed", completedAt: minutesAgo(10) });
-    const answer = await store.pushChanges(owner, push({ items: [done] }));
-    expect(answer.items[0]).toMatchObject({ deleted: false, status: "completed" });
+    const milk = item(listId, "Milk", { createdAt: minutesAgo(20), updatedAt: minutesAgo(20) });
+    await store.pushChanges(owner, push({ items: [milk] }));
+
+    const older = item(listId, "milk", { createdAt: minutesAgo(30), updatedAt: minutesAgo(30), status: "completed", completedAt: minutesAgo(30) });
+    expect((await store.pushChanges(owner, push({ items: [older] }))).items[0]).toMatchObject({ id: older.id, deleted: true });
+    expect((await store.getListState(owner, listId)).activeItems.map((row) => row.id)).toEqual([milk.id]);
+
+    const newer = item(listId, "milk", { createdAt: minutesAgo(5), updatedAt: minutesAgo(5), status: "completed", completedAt: minutesAgo(5) });
+    expect((await store.pushChanges(owner, push({ items: [newer] }))).items[0]).toMatchObject({ id: newer.id, deleted: true });
+    const state = await store.getListState(owner, listId);
+    expect(state.activeItems).toEqual([]);
+    expect(state.completedItems.map((row) => row.id)).toEqual([milk.id]);
   });
 
   test("items pushed into a deleted list come back gone", async () => {
@@ -311,11 +319,53 @@ describe("sync", () => {
     expect(state.completedItems).toEqual([]);
   });
 
-  test("a checked-off completed push of a name stays a separate checked item", async () => {
+  test("two offline check-offs of one name leave one checked item", async () => {
     const listId = await newList();
     const first = item(listId, "Eggs", { status: "completed", completedAt: minutesAgo(10) });
     const second = item(listId, "Eggs", { status: "completed", completedAt: minutesAgo(9) });
     await store.pushChanges(owner, push({ items: [first, second] }));
-    expect((await store.getListState(owner, listId)).completedItems).toHaveLength(2);
+    const state = await store.getListState(owner, listId);
+    expect(state.completedItems.map((row) => row.id)).toEqual([first.id]);
+    expect(state.activeItems).toEqual([]);
+  });
+
+  test("an older offline add does not undo a partner's later check, whichever arrives first", async () => {
+    // My offline add of Milk at 10:00; the partner adds Milk and checks it at 10:05.
+    const listId = await newList();
+    const mine = item(listId, "Milk", { createdAt: minutesAgo(30), updatedAt: minutesAgo(30) });
+    const theirs = item(listId, "Milk", { createdAt: minutesAgo(26), updatedAt: minutesAgo(25), status: "completed", completedAt: minutesAgo(25) });
+
+    await store.pushChanges(wife, push({ items: [theirs] }));
+    await store.pushChanges(owner, push({ items: [mine] }));
+    let state = await store.getListState(owner, listId);
+    expect(state.activeItems).toEqual([]);
+    expect(state.completedItems.map((row) => row.id)).toEqual([theirs.id]);
+
+    // The other order: my older add first, then their newer check.
+    const other = await newList("Other");
+    const mine2 = { ...mine, id: randomUUID(), listId: other };
+    const theirs2 = { ...theirs, id: randomUUID(), listId: other };
+    await store.pushChanges(owner, push({ items: [mine2] }));
+    await store.pushChanges(wife, push({ items: [theirs2] }));
+    state = await store.getListState(owner, other);
+    expect(state.activeItems).toEqual([]);
+    expect(state.completedItems.map((row) => row.id)).toEqual([mine2.id]);
+  });
+
+  test("a newer offline add puts a checked item back, and replaying it changes nothing", async () => {
+    const listId = await newList();
+    const milk = item(listId, "Milk", { createdAt: minutesAgo(40), updatedAt: minutesAgo(40), status: "completed", completedAt: minutesAgo(40) });
+    await store.pushChanges(owner, push({ items: [milk] }));
+    const again = item(listId, "milk", { createdAt: minutesAgo(5), updatedAt: minutesAgo(5) });
+    await store.pushChanges(wife, push({ items: [again] }));
+    expect((await store.getListState(owner, listId)).activeItems.map((row) => row.id)).toEqual([milk.id]);
+
+    // The partner checks it again; a replay of the same add must not put it back.
+    await store.pushChanges(owner, push({ items: [{ ...milk, name: "milk", status: "completed", updatedAt: minutesAgo(1), completedAt: minutesAgo(1) }] }));
+    const replay = await store.pushChanges(wife, push({ items: [again] }));
+    expect(replay.items[0]).toMatchObject({ id: again.id, deleted: true });
+    const state = await store.getListState(owner, listId);
+    expect(state.activeItems).toEqual([]);
+    expect(state.completedItems.map((row) => row.id)).toEqual([milk.id]);
   });
 });

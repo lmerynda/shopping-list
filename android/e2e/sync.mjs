@@ -130,6 +130,7 @@ await serverEventually('the default share', async () => {
 tap('back');
 await waitForControl('new_list');
 tap('new_list');
+await waitFor('the sharing line', ns => textOf('new_list_sharing', ns) === `Shared with ${wifeEmail}`);
 await typeText('list_name', 'Party');
 tap('create_list');
 // Like the PWA, a new list opens by itself only when it is the only one.
@@ -219,7 +220,7 @@ await openList('Weekend');
 await addItem('Bread');
 tap('back');
 // Home says sync is paused, without a trip to Settings.
-await waitFor('sync paused on home', ns => !!control('sync_status', ns) && ns.some(n => n.text === 'Sync paused · sign in again to share changes'), 15000);
+await waitFor('sync paused on home', ns => !!control('sync_status', ns) && ns.some(n => n.text === 'Sync paused') && ns.some(n => n.text === 'Sign in again'), 15000);
 shot('sync-06a-home-sync-paused');
 tap('settings');
 await waitForControl('session_lost', 15000);

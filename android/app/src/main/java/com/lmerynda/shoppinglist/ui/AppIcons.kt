@@ -68,14 +68,15 @@ object AppIcons {
         "dairy" to icon("dairy", "m8 3 8 0 1 4 2 3v11H5V10l2-3 1-4Z", "M7 7h10M12 10v11"),
         // A drumstick: an uneven meaty body, a short bone and its two-lobed end (a round body read as a magnifier).
         "meat" to icon(
-            "meat", "M10.6 13.4C8.3 11.2 8.6 6.9 11.6 4.6c2.8-2.2 7-1.6 8.6 1.2 1.7 2.9.4 6.9-2.8 8.1-2.4 1-5.1.9-6.8-.5Z",
-            "M10.6 13.4 6.9 17.1", circle(5f, 16.6f, 1.5f), circle(7.4f, 19f, 1.5f),
+            "meat",
+            // Pear-shaped body narrowing into the bone, a solid bone stub, one knuckle.
+            "M9.5 14.5C6.5 11.5 7 6.5 10.5 4.2c3.2-2 7.8-.8 9.2 2.6 1.4 3.4-.6 7.2-4.2 8-2 .5-3.6.5-4.8 1.2",
+            Shape("M9.5 14.5 11 16l-3.6 3.6-1.5-1.5Z", filled = true), Shape(circle(5.2f, 19.3f, 1.9f), filled = true),
         ),
         "pantry" to icon("pantry", rect(7f, 3f, 10f, 3.5f, 1f), "M6 6.5h12v12.5a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2Z", "M6 11h12M6 16h12"),
         "frozen" to icon("frozen", "M12 2v20M4 6l16 12M20 6 4 18M9 4l3 3 3-3M3 10l4 1-1 4M18 9l-1 4 4 1M9 20l3-3 3 3"),
-        "bakery" to icon(
-            "bakery", "M6 20c-3-1-3-5 0-7-2-3 1-6 4-5 1-4 7-4 8 0 3 1 3 5 1 7 2 3-1 5-4 5H6Z", "m9 12 2-2M13 14l2-2M9 17l2-2",
-        ),
+        // A loaf: flat base, domed top, score marks.
+        "bakery" to icon("bakery", "M4 19v-6.5C4 8.4 7.6 6 12 6s8 2.4 8 6.5V19Z", "m8.5 10 1.5 2.5M12 9.5l1.5 2.5M15.5 10l1.2 2"),
         // A spray bottle: cleaning, not "home".
         "household" to icon(
             "household", rect(6f, 10f, 9f, 11f, 2f), "M8.5 10V7h4v3", "M12.5 7.5h2.5l1.5 1.5", "M8 7 7 4h7",

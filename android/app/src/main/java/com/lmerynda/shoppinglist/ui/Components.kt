@@ -165,7 +165,7 @@ fun SyncStatusLine(status: SyncStatus, onSignIn: () -> Unit) {
     }
     val text = when {
         !status.signedIn -> null
-        status.sessionLost -> "Sync paused · sign in again to share changes"
+        status.sessionLost -> "Sync paused"
         waitingLong && status.unsynced > 0 -> "Saved on this phone · ${plural(status.unsynced, "change", "changes")} waiting to sync"
         else -> null
     } ?: return
@@ -187,6 +187,6 @@ fun SyncStatusLine(status: SyncStatus, onSignIn: () -> Unit) {
         Icon(AppIcons.CloudOff, null, Modifier.size(20.dp), tint = color)
         Text(text, style = MaterialTheme.typography.bodyMedium, color = color, modifier = Modifier.weight(1f))
         // Says it can be tapped.
-        if (status.sessionLost) Text("Sign in", style = MaterialTheme.typography.labelLarge, color = color)
+        if (status.sessionLost) Text("Sign in again", style = MaterialTheme.typography.labelLarge, color = color)
     }
 }

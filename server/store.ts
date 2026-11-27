@@ -462,60 +462,65 @@ export class AppStore {
   }
 
   /**
-   * Adds an item, or returns the id of the active item with the same name already on the list. A checked item of that
-   * name is put back instead of adding a second one, so a name is never both to buy and checked.
+   * Adds an item (the PWA). A list holds one item per name: when the name is there already, that item is used (put
+   * back to buy if it was checked) and the request's id is kept as a tombstone, so a retried request finds it and
+   * changes nothing, even after someone checked the item again meanwhile.
    */
   async addListItem(userId: number, listId: string, itemId: string, name: string) {
     return this.write(async (db) => {
       await this.ensureListAccess(userId, listId, db);
       const timestamp = now();
-      const normalized = normalizeItemName(name);
-      await this.recordItemHistory(db, userId, listId, name, timestamp);
-      const existingActive = await db.query<{ id: string }>(
-        "SELECT id FROM items WHERE list_id = $1 AND normalized_name = $2 AND status = 'active' AND deleted_at IS NULL ORDER BY created_at LIMIT 1",
-        [listId, normalized],
-      );
-      if (existingActive.rows[0]) {
-        return existingActive.rows[0].id;
-      }
-      // A retried request (the same item id) changes nothing, even if that item was checked off since.
+      const trimmed = name.trim();
+      const normalized = normalizeItemName(trimmed);
       const retried = await db.query("SELECT 1 FROM items WHERE id = $1", [itemId]);
       if (retried.rowCount) {
-        return itemId;
+        return (await this.namesake(db, listId, normalized))?.id ?? itemId;
       }
-      const checked = await this.reviveCheckedItem(db, listId, normalized, name.trim(), timestamp);
-      if (checked) {
-        return checked;
+      await this.recordItemHistory(db, userId, listId, trimmed, timestamp);
+      const existing = await this.namesake(db, listId, normalized);
+      if (existing) {
+        if (existing.status === "completed") {
+          await db.query("UPDATE items SET status = 'active', completed_at = NULL, name = $2, updated_at = $3 WHERE id = $1", [
+            existing.id,
+            trimmed,
+            timestamp,
+          ]);
+        }
+        await this.insertItemRow(db, { id: itemId, listId, name: trimmed, status: "active", createdAt: timestamp, updatedAt: timestamp, completedAt: null, deletedAt: timestamp });
+        return existing.id;
       }
-      await db.query(
-        `
-          INSERT INTO items (id, list_id, name, normalized_name, category_key, status, created_at, updated_at, completed_at)
-          VALUES ($1, $2, $3, $4, $5, 'active', $6, $6, NULL)
-          ON CONFLICT (id) DO NOTHING
-        `,
-        [itemId, listId, name.trim(), normalized, this.resolveCategory(name), timestamp],
-      );
+      await this.insertItemRow(db, { id: itemId, listId, name: trimmed, status: "active", createdAt: timestamp, updatedAt: timestamp, completedAt: null, deletedAt: null });
       return itemId;
     });
   }
 
-  /** Puts the most recently checked item of that name back to buy; returns its id, or null when there is none. */
-  private async reviveCheckedItem(db: Queryable, listId: string, normalized: string, name: string, timestamp: string) {
-    const revived = await db.query<{ id: string }>(
+  /** The list's live item with this name: the one to buy if there is one, else the most recently changed. */
+  private async namesake(db: Queryable, listId: string, normalized: string) {
+    const found = await db.query<{ id: string; status: "active" | "completed"; updated_at: Date | string }>(
       `
-        UPDATE items
-        SET status = 'active', completed_at = NULL, name = $3, updated_at = $4
-        WHERE id = (
-          SELECT id FROM items
-          WHERE list_id = $1 AND normalized_name = $2 AND status = 'completed' AND deleted_at IS NULL
-          ORDER BY completed_at DESC NULLS LAST, updated_at DESC
-          LIMIT 1
-        )
-        RETURNING id
+        SELECT id, status, updated_at FROM items
+        WHERE list_id = $1 AND normalized_name = $2 AND deleted_at IS NULL
+        ORDER BY (status = 'active') DESC, updated_at DESC
+        LIMIT 1
       `,
-      [listId, normalized, name, timestamp],
+      [listId, normalized],
     );
-    return revived.rows[0]?.id ?? null;
+    const row = found.rows[0];
+    return row ? { id: row.id, status: row.status, updatedAt: new Date(row.updated_at).getTime() } : null;
+  }
+
+  private async insertItemRow(
+    db: Queryable,
+    row: { id: string; listId: string; name: string; status: "active" | "completed"; createdAt: string; updatedAt: string; completedAt: string | null; deletedAt: string | null },
+  ) {
+    await db.query(
+      `
+        INSERT INTO items (id, list_id, name, normalized_name, category_key, status, created_at, updated_at, completed_at, deleted_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        ON CONFLICT (id) DO NOTHING
+      `,
+      [row.id, row.listId, row.name, normalizeItemName(row.name), this.resolveCategory(row.name), row.status, row.createdAt, row.updatedAt, row.completedAt, row.deletedAt],
+    );
   }
 
   private async recordItemHistory(db: Queryable, userId: number, listId: string, name: string, timestamp: string) {
@@ -748,27 +753,23 @@ export class AppStore {
         const completedAt = item.status === "completed" ? clamp(item.completedAt ?? item.updatedAt) : null;
 
         if (!existing) {
-          const duplicate =
-            item.status === "active"
-              ? await db.query(
-                  "SELECT 1 FROM items WHERE list_id = $1 AND normalized_name = $2 AND status = 'active' AND deleted_at IS NULL",
-                  [item.listId, normalized],
-                )
-              : { rowCount: 0 };
-          // A second active item with the same name merges into the first, and a new active item whose name is
-          // checked on the list puts that item back: either way the new one is stored as a tombstone.
-          const revived =
-            item.status === "active" && !duplicate.rowCount
-              ? await this.reviveCheckedItem(db, item.listId, normalized, name, updatedAt)
-              : null;
-          const deletedAt = duplicate.rowCount || revived ? serverNow.toISOString() : null;
-          await db.query(
-            `
-              INSERT INTO items (id, list_id, name, normalized_name, category_key, status, created_at, updated_at, completed_at, deleted_at)
-              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-            `,
-            [item.id, item.listId, name, normalized, this.resolveCategory(name), item.status, clamp(item.createdAt), updatedAt, completedAt, deletedAt],
-          );
+          // One item per name: a new item whose name is on the list already merges into that item and is stored as a
+          // tombstone. The newer edit decides the state, so an older offline add can't undo a partner's later check,
+          // and two offline check-offs of one name leave one checked item.
+          const same = await this.namesake(db, item.listId, normalized);
+          if (same && Date.parse(updatedAt) > same.updatedAt) {
+            await db.query("UPDATE items SET status = $2, completed_at = $3, name = $4, updated_at = $5 WHERE id = $1", [
+              same.id,
+              item.status,
+              completedAt,
+              name,
+              updatedAt,
+            ]);
+          }
+          await this.insertItemRow(db, {
+            id: item.id, listId: item.listId, name, status: item.status, createdAt: clamp(item.createdAt), updatedAt, completedAt,
+            deletedAt: same ? serverNow.toISOString() : null,
+          });
           await this.recordItemHistory(db, userId, item.listId, name, updatedAt);
           touched.add(item.listId);
         } else if (!existing.deleted && Date.parse(updatedAt) > Date.parse(existing.updatedAt)) {

@@ -59,6 +59,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lmerynda.shoppinglist.sync.MAX_SHARE_EMAILS
 import com.lmerynda.shoppinglist.sync.isPlausibleEmail
 import com.lmerynda.shoppinglist.sync.normalizeShareEmails
 
@@ -97,8 +98,13 @@ fun SettingsScreen(
                         Text(
                             "Your sign-in expired. Your lists still work on this phone; sign in again to sync them.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp).testTag("session_lost"),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier
+                                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.errorContainer)
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .testTag("session_lost"),
                         )
                         Button(onClick = onSignIn, modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 20.dp).fillMaxWidth().testTag("sign_in")) {
                             Text("Sign in again")
@@ -123,7 +129,7 @@ fun SettingsScreen(
             }
             if (state.accountUserId != null) {
                 SettingsGroup("Default sharing") {
-                    DefaultSharing(state.shareEmails, onShareEmailsChange)
+                    DefaultSharing(state.shareEmails, state.sharesRejected, onShareEmailsChange)
                 }
                 OutlinedButton(
                     onClick = { confirmSignOut = true },
@@ -201,10 +207,11 @@ private fun AccountRow(initial: String?, title: String, detail: String?) {
 }
 
 @Composable
-private fun DefaultSharing(emails: List<String>, onChange: (List<String>) -> Unit) {
+private fun DefaultSharing(emails: List<String>, rejected: Boolean, onChange: (List<String>) -> Unit) {
+    val full = emails.size >= MAX_SHARE_EMAILS
     var draft by rememberSaveable { mutableStateOf("") }
     Text(
-        "New lists you create are shared with these people automatically.",
+        "Lists you create from now on are shared with these people. Lists you already have don't change.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 20.dp),
@@ -215,7 +222,7 @@ private fun DefaultSharing(emails: List<String>, onChange: (List<String>) -> Uni
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         val add = {
-            if (isPlausibleEmail(draft)) {
+            if (isPlausibleEmail(draft) && !full) {
                 onChange(normalizeShareEmails(emails + draft.trim()))
                 draft = ""
             }
@@ -228,12 +235,27 @@ private fun DefaultSharing(emails: List<String>, onChange: (List<String>) -> Uni
             shape = RoundedCornerShape(12.dp),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done, autoCorrectEnabled = false),
             keyboardActions = KeyboardActions(onDone = { add() }),
+            isError = draft.isNotBlank() && !isPlausibleEmail(draft) && !draft.trim().endsWith("@"),
             modifier = Modifier.weight(1f).testTag("share_email"),
         )
         // The field's floating label sits above its box; the top padding centres the button on the box itself.
-        Button(onClick = add, enabled = isPlausibleEmail(draft), modifier = Modifier.padding(top = 8.dp).defaultMinSize(minHeight = 52.dp).testTag("add_share_email")) {
+        Button(onClick = add, enabled = isPlausibleEmail(draft) && !full, modifier = Modifier.padding(top = 8.dp).defaultMinSize(minHeight = 52.dp).testTag("add_share_email")) {
             Text("Add")
         }
+    }
+    if (full) {
+        Text(
+            "That's the most: $MAX_SHARE_EMAILS people.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp),
+        )
+    }
+    if (rejected) {
+        Text(
+            "The server didn't accept this list of people, so it isn't saved yet. Check the addresses; your lists keep syncing.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }.testTag("shares_rejected"),
+        )
     }
     Column(Modifier.padding(top = 8.dp, bottom = 12.dp)) {
         if (emails.isEmpty()) {

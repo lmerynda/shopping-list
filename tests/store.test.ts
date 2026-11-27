@@ -168,6 +168,23 @@ describe("AppStore", () => {
     expect(state.completedItems).toEqual([]);
   });
 
+  test("a retried add that put a checked item back does not put it back again after a later check", async () => {
+    const userId = (await store.devLogin("owner@example.com", "Owner")).session.user.id;
+    const listId = randomUUID();
+    await store.createList(userId, listId, "Weekend");
+    const milk = await store.addListItem(userId, listId, randomUUID(), "Milk");
+    await store.updateItem(userId, milk, { status: "completed" });
+
+    const request = randomUUID();
+    expect(await store.addListItem(userId, listId, request, "Milk")).toBe(milk); // puts Milk back
+    await store.updateItem(userId, milk, { status: "completed" }); // a partner buys it
+    expect(await store.addListItem(userId, listId, request, "Milk")).toBe(milk); // the same request, retried
+
+    const state = await store.getListState(userId, listId);
+    expect(state.activeItems).toEqual([]);
+    expect(state.completedItems.map((item) => item.id)).toEqual([milk]);
+  });
+
   test("shares new lists with default share emails", async () => {
     const ownerCode = await store.requestMagicCode("owner@example.com", "Owner");
     const ownerSession = await store.verifyMagicCode("owner@example.com", ownerCode);
