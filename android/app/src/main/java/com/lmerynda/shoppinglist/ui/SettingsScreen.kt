@@ -51,9 +51,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -221,16 +223,25 @@ private fun DefaultSharing(emails: List<String>, rejected: Boolean, sessionLost:
     val duplicate = normalizeShareEmails(listOf(draft)).firstOrNull() in emails
     val addable = isPlausibleEmail(draft) && !full && !duplicate
     val tappable = draft.isNotBlank() && !full && !duplicate
-    val scope = rememberCoroutineScope()
     val bringIntoView = remember { BringIntoViewRequester() }
-    // Keep the field, its message and the first address above the keyboard.
-    val reveal: () -> Unit = { scope.launch { delay(250); bringIntoView.bringIntoView() } }
+    var focused by remember { mutableStateOf(false) }
+    // Keep the field, its messages and the first address above the keyboard: again whenever the keyboard's height
+    // changes (it animates in) or a message appears, while the field has focus.
+    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+    var blockSize by remember { mutableStateOf(IntSize.Zero) }
+    val firstAddressPx = with(LocalDensity.current) { 64.dp.toPx() }
+    LaunchedEffect(imeBottom, attempted, duplicate, focused, emails.size, blockSize) {
+        // The field and its messages (the measured block) plus one address row below it, not the whole list,
+        // which can be taller than the space above the keyboard.
+        if (focused) bringIntoView.bringIntoView(Rect(0f, 0f, blockSize.width.toFloat(), blockSize.height + firstAddressPx))
+    }
     Text(
         "Lists you create from now on are shared with these people. Lists you already have don't change.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 20.dp),
     )
+    Column(Modifier.bringIntoViewRequester(bringIntoView).onSizeChanged { blockSize = it }) {
     // Top-aligned: the field grows when it shows a message, and the button stays level with its box.
     Row(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp),
@@ -245,7 +256,6 @@ private fun DefaultSharing(emails: List<String>, rejected: Boolean, sessionLost:
             } else if (draft.isNotBlank()) {
                 attempted = true
             }
-            reveal()
         }
         OutlinedTextField(
             value = draft,
@@ -264,7 +274,8 @@ private fun DefaultSharing(emails: List<String>, rejected: Boolean, sessionLost:
             modifier = Modifier
                 .weight(1f)
                 .onFocusChanged {
-                    if (it.isFocused) reveal() else if (draft.isNotBlank()) attempted = true
+                    focused = it.isFocused
+                    if (!it.isFocused && draft.isNotBlank()) attempted = true
                 }
                 .testTag("share_email"),
         )
@@ -294,7 +305,8 @@ private fun DefaultSharing(emails: List<String>, rejected: Boolean, sessionLost:
             modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }.testTag("shares_rejected"),
         )
     }
-    Column(Modifier.padding(top = 8.dp, bottom = 12.dp).bringIntoViewRequester(bringIntoView)) {
+    }
+    Column(Modifier.padding(top = 8.dp, bottom = 12.dp)) {
         if (emails.isEmpty()) {
             Text(
                 "No one yet: new lists stay private.",

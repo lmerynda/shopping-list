@@ -69,7 +69,7 @@ fun HomeScreen(
     onOpenList: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onSignIn: () -> Unit,
-    sharingChecked: Boolean,
+    sharingCheck: HomeViewModel.SharingCheck,
     onCreateList: (name: String, shareEmails: List<String>) -> Unit,
     onNewListOpened: () -> Unit,
 ) {
@@ -131,16 +131,18 @@ fun HomeScreen(
     }
     if (creating) {
         val audience = if (state.accountUserId != null) state.shareEmails else emptyList()
+        val checking = sharingCheck == HomeViewModel.SharingCheck.CHECKING
         CreateListDialog(
             sharing = when {
-                !sharingChecked -> "Checking who will see it…"
+                checking -> "Checking who will see it…"
                 state.accountUserId == null -> "Kept on this phone. Sign in to share lists."
                 audience.isEmpty() -> "Only you will see it."
                 // Everyone by name: a count would hide who a substitution added or removed.
                 else -> "Shared with ${audience.joinToString(", ")}"
             },
-            shared = sharingChecked && audience.isNotEmpty(),
-            ready = sharingChecked,
+            note = if (sharingCheck == HomeViewModel.SharingCheck.SAVED && state.accountUserId != null) "Using this phone's saved sharing settings." else null,
+            shared = !checking && audience.isNotEmpty(),
+            ready = !checking,
             onDismiss = { creating = false },
             // Exactly the people the dialog named when Create was tapped.
             onCreate = { name -> creating = false; onCreateList(name, audience) },
@@ -230,7 +232,7 @@ private fun ListRow(list: ListSummary, accountUserId: Long?, onClick: () -> Unit
 }
 
 @Composable
-private fun CreateListDialog(sharing: String, shared: Boolean, ready: Boolean, onDismiss: () -> Unit, onCreate: (String) -> Unit) {
+private fun CreateListDialog(sharing: String, note: String?, shared: Boolean, ready: Boolean, onDismiss: () -> Unit, onCreate: (String) -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
     // Typing goes on while the audience is checked; Create waits for it.
     val valid = validListName(name) != null && ready
@@ -241,7 +243,8 @@ private fun CreateListDialog(sharing: String, shared: Boolean, ready: Boolean, o
         modifier = Modifier.exposeTestTags(),
         title = { Text("New list") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Scrolls when many people are named, with the keyboard up; Cancel and Create stay put.
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
@@ -268,6 +271,9 @@ private fun CreateListDialog(sharing: String, shared: Boolean, ready: Boolean, o
                     color = if (shared) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("new_list_sharing"),
                 )
+            }
+            if (note != null) {
+                Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("new_list_sharing_note"))
             }
             }
         },

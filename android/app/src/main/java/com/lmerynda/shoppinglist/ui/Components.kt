@@ -155,7 +155,7 @@ fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifie
 }
 
 /** What the sync state means for the person: nothing to say, changes waiting, or sync stopped until they sign in. */
-data class SyncStatus(val signedIn: Boolean, val unsynced: Int, val sessionLost: Boolean)
+data class SyncStatus(val signedIn: Boolean, val unsynced: Int, val sessionLost: Boolean, val reachable: Boolean)
 
 /**
  * One line under the top bar when sync needs attention. Waiting changes show only after a few seconds, so a normal
@@ -171,10 +171,20 @@ fun SyncStatusLine(status: SyncStatus, onSignIn: () -> Unit) {
             waitingLong = true
         }
     }
+    // Out of reach for a while with nothing to send: a partner's changes may be missing, so say what is shown.
+    var offlineLong by remember { mutableStateOf(false) }
+    LaunchedEffect(status.reachable) {
+        offlineLong = false
+        if (!status.reachable) {
+            delay(5_000)
+            offlineLong = true
+        }
+    }
     val text = when {
         !status.signedIn -> null
         status.sessionLost -> "Sync paused"
         waitingLong && status.unsynced > 0 -> "Saved on this phone · ${plural(status.unsynced, "change", "changes")} waiting to sync"
+        offlineLong -> "Offline · showing the saved list"
         else -> null
     } ?: return
     Row(

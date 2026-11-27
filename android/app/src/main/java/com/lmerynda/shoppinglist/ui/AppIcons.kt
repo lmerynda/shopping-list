@@ -67,10 +67,10 @@ object AppIcons {
         "produce" to icon("produce", "M12 21c-5-3-7-8-5-13 5 0 9 3 10 8", "M12 21c0-7 3-12 8-15 1 7-2 12-8 15Z"),
         "dairy" to icon("dairy", "m8 3 8 0 1 4 2 3v11H5V10l2-3 1-4Z", "M7 7h10M12 10v11"),
         // A drumstick: an uneven meaty body, a short bone and its two-lobed end (a round body read as a magnifier).
-        // A T-bone steak: an irregular outline with the bone as a T inside (no ring, no eyes, no handle).
+        // A steak: a lopsided cut with its fat edge and two marbling streaks, nothing centred (a T in it read as a badge).
         "meat" to icon(
-            "meat", "M4.5 12.5C3.5 8 7 4.5 12 4.5c4.5 0 8 2.3 8 6 0 4.4-4.2 8.5-9.5 8.5-3.4 0-5.4-2.4-6-6.5Z",
-            "M8 9.5h6M11 9.5v6",
+            "meat", "M3.5 13.5C2.8 9 6.5 5 12 5c4.8 0 8.5 2.5 8.5 6.2 0 4.6-4.4 8.3-10 8.3-3.6 0-6.4-2-7-6Z",
+            "M5.5 13.2c.6 2.6 2.7 4 5.3 4", "M10 9.5c1.6-.6 3.4-.3 4.6.8M12.5 13c1.2-.3 2.4 0 3.2.7",
         ),
         "pantry" to icon("pantry", rect(7f, 3f, 10f, 3.5f, 1f), "M6 6.5h12v12.5a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2Z", "M6 11h12M6 16h12"),
         "frozen" to icon("frozen", "M12 2v20M4 6l16 12M20 6 4 18M9 4l3 3 3-3M3 10l4 1-1 4M18 9l-1 4 4 1M9 20l3-3 3 3"),

@@ -156,7 +156,7 @@ const refusesAddress = async address => {
   await typeText('share_email', address);
   assert.ok(!screenText().includes('Enter a full email address'), 'no error while typing');
   tap('add_share_email');
-  adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); // the keyboard covers the message under the field
+  // With the keyboard still up: the field scrolls its message into view above it.
   await waitFor(`the hint for ${address}`, n => screenText(n).includes('Enter a full email address, like ana@example.com'));
   assert.equal(control(`remove_${address}`), undefined, `${address} was not added`);
   await clearText('share_email');
@@ -169,8 +169,7 @@ tap('add_share_email');
 await waitForControl(`remove_${partnerEmail}`);
 await typeText('share_email', partnerEmail.toUpperCase());
 // The same address in another case is already there: the field says so and nothing is added.
-adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); // the keyboard covers the message under the field
-await waitFor('already added', n => screenText(n).includes('Already added'));
+await waitFor('already added', n => screenText(n).includes('Already added')); // keyboard up
 assert.equal(control('add_share_email').enabled, false, 'a duplicate cannot be added');
 await clearText('share_email');
 await typeText('share_email', `extra${tag}@example.com`);

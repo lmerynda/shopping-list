@@ -68,12 +68,12 @@ class AppViewModel(private val repository: Repository) : ViewModel() {
     }
 }
 
-private val NoSyncStatus = SyncStatus(signedIn = false, unsynced = 0, sessionLost = false)
+private val NoSyncStatus = SyncStatus(signedIn = false, unsynced = 0, sessionLost = false, reachable = true)
 
 /** The sync line's state, shared by Home and the list screen. */
-fun syncStatus(repository: Repository): Flow<SyncStatus> =
-    combine(repository.accountUserId, repository.unsyncedCount, repository.sessionLost) { userId, unsynced, lost ->
-        SyncStatus(signedIn = userId != null, unsynced = unsynced, sessionLost = lost)
+fun syncStatus(repository: Repository, sync: SyncEngine): Flow<SyncStatus> =
+    combine(repository.accountUserId, repository.unsyncedCount, repository.sessionLost, sync.reachable) { userId, unsynced, lost, reachable ->
+        SyncStatus(signedIn = userId != null, unsynced = unsynced, sessionLost = lost, reachable = reachable)
     }
 
 data class HomeState(
@@ -90,7 +90,7 @@ data class HomeState(
 
 class HomeViewModel(private val repository: Repository, private val sync: SyncEngine) : ViewModel() {
     val state: StateFlow<HomeState> =
-        combine(repository.listSummaries, repository.accountUserId, repository.displayName, syncStatus(repository), repository.shareEmails) {
+        combine(repository.listSummaries, repository.accountUserId, repository.displayName, syncStatus(repository, sync), repository.shareEmails) {
             lists, userId, name, sync, emails ->
             HomeState(loaded = true, lists = lists, accountUserId = userId, displayName = name, sync = sync, shareEmails = emails)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeState())
@@ -98,18 +98,18 @@ class HomeViewModel(private val repository: Repository, private val sync: SyncEn
     /** Creates the list shared with exactly [shareEmails], the people the dialog showed. */
     fun createList(name: String, shareEmails: List<String>) = viewModelScope.launch { repository.createList(name, shareEmails) }
 
-    /** False while the New list dialog's refresh of default sharing runs (offline it ends at once, with the saved copy). */
-    val sharingChecked = MutableStateFlow(true)
+    /** The New list dialog's check of default sharing: running, fresh from the server, or the phone's saved copy. */
+    enum class SharingCheck { CHECKING, FRESH, SAVED }
 
-    /** The New list dialog opened: get current default sharing, so it names the right people before Create. */
+    val sharingCheck = MutableStateFlow(SharingCheck.FRESH)
+    private var sharingJob: kotlinx.coroutines.Job? = null
+
+    /** The New list dialog opened: get current default sharing (2 s at most), so it names the right people. */
     fun refreshSharing() {
-        sharingChecked.value = false
-        viewModelScope.launch {
-            try {
-                sync.refreshShareSettings()
-            } finally {
-                sharingChecked.value = true
-            }
+        sharingJob?.cancel()
+        sharingCheck.value = SharingCheck.CHECKING
+        sharingJob = viewModelScope.launch {
+            sharingCheck.value = if (sync.refreshShareSettings()) SharingCheck.FRESH else SharingCheck.SAVED
         }
     }
 }
@@ -128,7 +128,7 @@ sealed interface ListState {
 /** A snackbar on the list screen; [undoItemId] is the item an Undo puts back. */
 data class ListMessage(val text: String, val undoItemId: String? = null)
 
-class ListViewModel(private val repository: Repository, private val listId: String) : ViewModel() {
+class ListViewModel(private val repository: Repository, private val sync: SyncEngine, private val listId: String) : ViewModel() {
     val query = MutableStateFlow("")
 
     val state: StateFlow<ListState> = combine(repository.list(listId), repository.items(listId), repository.accountUserId) { list, items, userId ->
@@ -155,7 +155,7 @@ class ListViewModel(private val repository: Repository, private val listId: Stri
             rankSuggestions(q, listId, rows, dictionary, exclude = active).map { it.copy(name = spelling[it.normalizedName] ?: it.name) }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val sync: StateFlow<SyncStatus> = syncStatus(repository).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NoSyncStatus)
+    val syncState: StateFlow<SyncStatus> = syncStatus(repository, sync).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NoSyncStatus)
 
     val messages = MutableSharedFlow<ListMessage>(extraBufferCapacity = 4)
 

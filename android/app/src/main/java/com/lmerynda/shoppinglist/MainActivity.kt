@@ -140,17 +140,17 @@ private fun ScreenContent(screen: Screen, app: AppViewModel, repository: Reposit
                 onOpenList = { app.open(Screen.ListDetail(it)) },
                 onOpenSettings = { app.open(Screen.Settings) },
                 onSignIn = { app.open(Screen.SignIn) },
-                sharingChecked = vm.sharingChecked.collectAsStateWithLifecycle().value,
+                sharingCheck = vm.sharingCheck.collectAsStateWithLifecycle().value,
                 onCreateList = { name, emails -> vm.createList(name, emails) },
                 onNewListOpened = { vm.refreshSharing() },
             )
         }
         is Screen.ListDetail -> {
-            val vm: ListViewModel = viewModel(key = "list-${screen.listId}") { ListViewModel(repository, screen.listId) }
+            val vm: ListViewModel = viewModel(key = "list-${screen.listId}") { ListViewModel(repository, sync, screen.listId) }
             val state by vm.state.collectAsStateWithLifecycle()
             val query by vm.query.collectAsStateWithLifecycle()
             val suggestions by vm.suggestions.collectAsStateWithLifecycle()
-            val syncStatus by vm.sync.collectAsStateWithLifecycle()
+            val syncStatus by vm.syncState.collectAsStateWithLifecycle()
             ListScreen(
                 state = state,
                 query = query,

@@ -20,6 +20,9 @@ import com.lmerynda.shoppinglist.db.SyncTrigger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -98,10 +101,17 @@ class SyncEngine(
         socket = null
     }
 
+    /** False while the server can't be reached (no network, or the last sync failed to connect). */
+    val reachable = MutableStateFlow(true)
+
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             requestSync()
             if (live && socket == null) scope.launch { openSocket() }
+        }
+
+        override fun onLost(network: Network) {
+            reachable.value = false
         }
     }
 
@@ -130,6 +140,7 @@ class SyncEngine(
             pushShareSettings(token)
             push(token)
             pull(token)
+            reachable.value = true
             Outcome.DONE
         } catch (error: HttpError) {
             if (error.status == 401) {
@@ -142,6 +153,7 @@ class SyncEngine(
             }
         } catch (error: IOException) {
             Log.i(TAG, "sync deferred: ${error.message}")
+            reachable.value = false
             Outcome.RETRY
         }
     }
@@ -203,16 +215,22 @@ class SyncEngine(
      * Fetches default sharing now (the New list dialog, so a list isn't shared with someone removed on the web a moment
      * ago). Offline, or with a local edit waiting, the phone's copy stands.
      */
-    suspend fun refreshShareSettings() {
-        val token = dao.kv(Kv.TOKEN) ?: return
-        if (dao.kv(Kv.SESSION_LOST) != null || dao.kv(Kv.SHARES_DIRTY) != null) return
+    /** Returns whether the copy is fresh from the server (false: the phone's saved copy stands). */
+    suspend fun refreshShareSettings(): Boolean {
+        val token = dao.kv(Kv.TOKEN) ?: return true
+        if (dao.kv(Kv.SESSION_LOST) != null || dao.kv(Kv.SHARES_DIRTY) != null) return false
         try {
-            withContext(Dispatchers.IO) { fetchShareSettings(token) }
+            // A shopper waits on this; weak signal must not hold Create for a 20-second read timeout.
+            withTimeout(2_000) { withContext(Dispatchers.IO) { fetchShareSettings(token) } }
+            return true
+        } catch (slow: TimeoutCancellationException) {
+            Log.i(TAG, "share settings not refreshed in time")
         } catch (offline: IOException) {
             Log.i(TAG, "share settings not refreshed: ${offline.message}")
         } catch (refused: HttpError) {
             Log.i(TAG, "share settings not refreshed: ${refused.status}")
         }
+        return false
     }
 
     private suspend fun push(token: String) {
