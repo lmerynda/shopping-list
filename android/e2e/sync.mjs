@@ -219,7 +219,7 @@ await openList('Weekend');
 await addItem('Bread');
 tap('back');
 // Home says sync is paused, without a trip to Settings.
-await waitFor('sync paused on home', ns => !!control('sync_status', ns) && ns.some(n => n.text === 'Sync paused · Sign in again to share changes'), 15000);
+await waitFor('sync paused on home', ns => !!control('sync_status', ns) && ns.some(n => n.text === 'Sync paused · sign in again to share changes'), 15000);
 shot('sync-06a-home-sync-paused');
 tap('settings');
 await waitForControl('session_lost', 15000);

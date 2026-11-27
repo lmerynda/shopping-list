@@ -61,7 +61,7 @@ await sleep(800);
 let ns = nodes();
 assert.equal(count('item_Milk', ns), 1, 'one Milk');
 assert.equal(count('item_milk', ns), 0, 'no lowercase duplicate');
-assert.equal(textOf('subtitle', ns), '2 items left');
+assert.equal(textOf('subtitle', ns), '2 to buy');
 
 step('add an item through a suggestion chip');
 await typeText('add_item_field', 'Eg');
@@ -70,7 +70,7 @@ shot('04-suggestions');
 tap('suggestion_Eggs');
 await waitForControl('item_Eggs');
 ns = await waitFor('composer cleared', n => textOf('add_item_field', n) === '');
-assert.equal(textOf('subtitle', ns), '3 items left');
+assert.equal(textOf('subtitle', ns), '3 to buy');
 // Empty query: names already on the list are not offered (tapping one would do nothing); the catalog fills in.
 const chips = ns.filter(n => n.id.startsWith('suggestion_')).map(n => n.id.toLowerCase());
 assert.ok(chips.length > 0, 'catalog suggestions remain');
@@ -98,7 +98,7 @@ tap('bought_Bananas');
 await waitForGone('item_Bananas');
 // Checked stays open once opened, also when it empties and comes back (the PWA's completedOpen does the same).
 ns = await waitForControl('checked_Bananas');
-assert.equal(textOf('subtitle', ns), '2 items left');
+assert.equal(textOf('subtitle', ns), '2 to buy');
 shot('07-list-final');
 
 step('the chip of a checked item puts that item back, never a second one');
@@ -171,7 +171,7 @@ launch();
 ns = await waitFor('Weekend reopened by itself', n => textOf('title', n) === 'Weekend' && !!control('item_Milk', n));
 assert.deepEqual(ns.filter(n => /^item_/.test(n.id)).map(n => n.id), ['item_Milk', 'item_Eggs']);
 assert.equal(count('checked_Bananas', ns), 0, 'Checked starts collapsed');
-assert.equal(textOf('subtitle', ns), '2 items left');
+assert.equal(textOf('subtitle', ns), '2 to buy');
 tap('checked_toggle');
 await waitForControl('checked_Bananas');
 shot('13-relaunch-list');

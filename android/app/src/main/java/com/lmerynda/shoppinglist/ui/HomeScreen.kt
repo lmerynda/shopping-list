@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -132,11 +133,17 @@ fun HomeScreen(
 /** Initial of the display name when signed in, else a person icon; a red dot when sync needs the user. */
 @Composable
 private fun AvatarButton(displayName: String?, attention: Boolean, onClick: () -> Unit) {
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier.semantics { contentDescription = if (attention) "Settings, sync paused" else "Settings" }.testTag("settings"),
+    // A plain 48dp target rather than an IconButton, which clips its content to a circle and cut the dot off.
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .clickable(onClickLabel = "Open settings", role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = if (attention) "Settings, sync paused" else "Settings" }
+            .testTag("settings"),
+        contentAlignment = Alignment.Center,
     ) {
-        Box {
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
             Box(
                 Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center,
@@ -152,8 +159,7 @@ private fun AvatarButton(displayName: String?, attention: Boolean, onClick: () -
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = 2.dp, y = (-2).dp)
-                        .size(12.dp)
+                        .size(14.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.error)
                         .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),

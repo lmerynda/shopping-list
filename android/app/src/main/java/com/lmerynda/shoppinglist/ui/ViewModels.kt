@@ -147,12 +147,12 @@ class ListViewModel(private val repository: Repository, private val listId: Stri
         val existing = (state.value as? ListState.Loaded)?.active?.firstOrNull { it.normalizedName == normalizeItemName(trimmed) }
         viewModelScope.launch {
             repository.addItem(listId, trimmed) // a duplicate still counts as a use in the dictionary, as on the server
-            if (existing != null) messages.emit(ListMessage("${existing.name} is already on this list"))
+            if (existing != null) messages.emit(ListMessage("Already on this list: ${existing.name}"))
         }
     }
 
     fun markBought(item: ItemEntity) = viewModelScope.launch {
-        if (repository.markBought(item.id)) messages.emit(ListMessage("${item.name} checked off", undoItemId = item.id))
+        if (repository.markBought(item.id)) messages.emit(ListMessage("${item.name} checked", undoItemId = item.id))
     }
 
     fun reAdd(itemId: String) = viewModelScope.launch { repository.reAdd(itemId) }

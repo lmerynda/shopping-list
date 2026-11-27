@@ -146,9 +146,7 @@ fun ListScreen(
         )
         SyncStatusLine(sync, onSignIn)
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            // While a snackbar shows, the list makes room for it so the last rows can scroll clear.
-            val snackbarRoom = if (snackbar.currentSnackbarData != null) 80.dp else 16.dp
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = snackbarRoom)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {
                 if (loaded != null) {
                     if (loaded.active.isEmpty()) {
                         item(key = "empty") {
@@ -162,18 +160,24 @@ fun ListScreen(
                             }
                         }
                     }
-                    itemsIndexed(loaded.active, completed = false, onToggle = onMarkBought)
+                    itemsIndexed(loaded.active, completed = false, tiles = loaded.active.any { AppIcons.category(it.categoryKey) != null }, onToggle = onMarkBought)
                     if (loaded.completed.isNotEmpty()) {
                         item(key = "checked") {
                             CheckedToggle(loaded.completed.size, checkedOpen, Modifier.animateItem()) { checkedOpen = !checkedOpen }
                         }
-                        if (checkedOpen) itemsIndexed(loaded.completed, completed = true, onToggle = { onReAdd(it.id) })
+                        if (checkedOpen) {
+                            itemsIndexed(
+                                loaded.completed, completed = true,
+                                tiles = loaded.completed.any { AppIcons.category(it.categoryKey) != null }, onToggle = { onReAdd(it.id) },
+                            )
+                        }
                     }
                 }
             }
-            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 8.dp).testTag("snackbar")) { data ->
-                Snackbar(data, shape = RoundedCornerShape(16.dp))
-            }
+        }
+        // In the column, not over the list: while it shows, the list gives it room instead of hiding rows under it.
+        SnackbarHost(snackbar, Modifier.padding(horizontal = 16.dp).testTag("snackbar")) { data ->
+            Snackbar(data, shape = RoundedCornerShape(16.dp), modifier = Modifier.padding(bottom = 8.dp))
         }
         Composer(query, suggestions, enabled = loaded != null, onQueryChange, onAdd)
     }
@@ -198,11 +202,11 @@ fun ListScreen(
     }
 }
 
-/** "3 items left", "Nothing left to buy" (only once something was bought), and whose list it is when it isn't mine. */
+/** "3 to buy", "All checked" (only once something was bought), and whose list it is when it isn't mine. */
 private fun listSubtitle(loaded: ListState.Loaded): String? {
     val left = when {
-        loaded.active.isNotEmpty() -> "${plural(loaded.active.size, "item", "items")} left"
-        loaded.completed.isNotEmpty() -> "Nothing left to buy"
+        loaded.active.isNotEmpty() -> "${loaded.active.size} to buy"
+        loaded.completed.isNotEmpty() -> "All checked"
         else -> null
     }
     val owner = if (loaded.mine) null else "Shared by ${loaded.list.ownerName ?: "someone"}"
@@ -211,11 +215,13 @@ private fun listSubtitle(loaded: ListState.Loaded): String? {
 
 /**
  * One lazy item per row, so rows animate in and out on their own. Together they look like one rounded card: the first
- * row rounds the top corners, the last the bottom ones.
+ * row rounds the top corners, the last the bottom ones. [tiles]: whether any row of this section has a category tile;
+ * a section with none starts its text at the card edge instead of beside an empty column.
  */
 private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexed(
     items: List<ItemEntity>,
     completed: Boolean,
+    tiles: Boolean,
     onToggle: (ItemEntity) -> Unit,
 ) {
     items.forEachIndexed { index, item ->
@@ -229,8 +235,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexed(
                     .clip(RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom))
                     .background(MaterialTheme.colorScheme.surfaceContainerLow),
             ) {
-                if (index > 0) HorizontalDivider(Modifier.padding(start = 64.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                ItemRow(item, completed, onToggle)
+                if (index > 0) HorizontalDivider(Modifier.padding(start = if (tiles) 64.dp else 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                ItemRow(item, completed, tiles, onToggle)
             }
         }
     }
@@ -238,7 +244,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexed(
 
 /** The whole row ticks the item off (or re-adds it): an empty ring while it's to buy, a filled check once bought. */
 @Composable
-private fun ItemRow(item: ItemEntity, completed: Boolean, onToggle: (ItemEntity) -> Unit) {
+private fun ItemRow(item: ItemEntity, completed: Boolean, tiles: Boolean, onToggle: (ItemEntity) -> Unit) {
     val haptics = LocalHapticFeedback.current
     Row(
         Modifier
@@ -248,17 +254,17 @@ private fun ItemRow(item: ItemEntity, completed: Boolean, onToggle: (ItemEntity)
                 haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                 onToggle(item)
             }
-            .semantics(mergeDescendants = true) { stateDescription = if (completed) "Bought" else "To buy" }
+            .semantics(mergeDescendants = true) { stateDescription = if (completed) "Checked" else "To buy" }
             .defaultMinSize(minHeight = 64.dp)
-            .padding(start = 12.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)
+            .padding(start = if (tiles) 12.dp else 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)
             .testTag(if (completed) "checked_${item.name}" else "item_${item.name}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // "Other" items (and names the categories don't know, such as non-English ones) get no tile, not a repeated
-        // placeholder; the text keeps its column.
+        // placeholder: in a section with tiles their text keeps the column, in one without the column goes.
         val category = AppIcons.category(item.categoryKey)
-        if (category != null) TonalIcon(category, iconSize = 21, neutral = completed) else Box(Modifier.size(40.dp))
+        if (category != null) TonalIcon(category, iconSize = 21, neutral = completed) else if (tiles) Box(Modifier.size(40.dp))
         Text(
             item.name,
             Modifier.weight(1f),
@@ -266,7 +272,7 @@ private fun ItemRow(item: ItemEntity, completed: Boolean, onToggle: (ItemEntity)
             fontWeight = if (completed) FontWeight.Normal else FontWeight.SemiBold,
             color = if (completed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
             textDecoration = if (completed) TextDecoration.LineThrough else null,
-            maxLines = 2,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
         Box(

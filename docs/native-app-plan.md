@@ -50,11 +50,11 @@ Further rules:
 
 `POST /api/sync/push` (bearer token)
 ```json
-{ "lists": [{ "id": "uuid", "name": "Weekend", "createdAt": "iso", "deleted": false }],
+{ "lists": [{ "id": "uuid", "name": "Weekend", "createdAt": "iso", "deleted": false, "shareEmails": ["ana@example.com"] }],
   "items": [{ "id": "uuid", "listId": "uuid", "name": "Milk", "status": "completed",
               "createdAt": "iso", "updatedAt": "iso", "completedAt": "iso|null" }] }
 ```
-Lists are applied before items. Answer: the server's current row for every pushed ID, or `{ "id", "gone": true }` when it does not exist or the account can't see it (for example an item of a list deleted meanwhile). The app overwrites its row with that answer, and clears `dirty` only if `localRev` didn't move while the request was in flight.
+Lists are applied before items. A list new to the server is shared with exactly its `shareEmails`: the device's default sharing when the list was made there (empty for a list made before signing in), so defaults changed while it waited offline don't apply to it. A new active item whose name is checked on the list puts that item back to buy, and the pushed one is stored as a tombstone, like a second active item of the same name; `POST /api/lists/:id/items` (the PWA) puts a checked item back the same way. Answer: the server's current row for every pushed ID, or `{ "id", "gone": true }` when it does not exist or the account can't see it (for example an item of a list deleted meanwhile). The app overwrites its row with that answer, and clears `dirty` only if `localRev` didn't move while the request was in flight.
 
 `GET /api/sync/changes?since=<cursor>&limit=500` (bearer token)
 ```json
@@ -65,7 +65,7 @@ Lists are applied before items. Answer: the server's current row for every pushe
 ```
 Rows with `version > since` in lists the account owns or is shared on, oldest first. The app skips rows it has dirty (its pending change is pushed next round and the server decides), and drops a tombstoned list with its items.
 
-`GET/PUT /api/share-settings` and `/api/session` stay as they are. Default sharing edited offline is stored locally with a dirty flag and PUT before the next push, so a list created offline afterwards gets the new defaults when the server creates it.
+`GET/PUT /api/share-settings` and `/api/session` stay as they are. Default sharing edited offline is stored locally with a dirty flag and PUT before the next push. Each list carries its own snapshot of the defaults taken when it was made, so the order of those two never decides who sees a list.
 
 ### Accounts on the device
 

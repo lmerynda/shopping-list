@@ -2,6 +2,7 @@ package com.lmerynda.shoppinglist.db
 
 import android.content.Context
 import androidx.room.AutoMigration
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -15,7 +16,12 @@ import androidx.room.Upsert
 import com.lmerynda.shoppinglist.domain.CategorizedItem
 import kotlinx.coroutines.flow.Flow
 
-/** A list. `ownerId == null` means it was created on this device before any sign-in, so it is mine. */
+/**
+ * A list. `ownerId == null` means it was created on this device before any sign-in, so it is mine.
+ * [sharedWith] is the default sharing when the list was made here (a JSON array of emails): the server shares the list
+ * with exactly those people when it first receives it, so defaults changed while it waited offline don't apply.
+ * Lists that came from the server keep "[]"; they exist there already.
+ */
 @Entity(tableName = "lists")
 data class ListEntity(
     @PrimaryKey val id: String,
@@ -26,6 +32,7 @@ data class ListEntity(
     val deleted: Boolean,
     val dirty: Boolean,
     val localRev: Long,
+    @ColumnInfo(defaultValue = "[]") val sharedWith: String,
 )
 
 @Entity(tableName = "items", indices = [Index("listId")])
@@ -220,9 +227,9 @@ interface ShoppingDao {
 
 @Database(
     entities = [ListEntity::class, ItemEntity::class, KvEntity::class, ItemHistoryEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): ShoppingDao

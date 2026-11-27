@@ -29,6 +29,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -224,6 +225,7 @@ private fun DefaultSharing(emails: List<String>, onChange: (List<String>) -> Uni
             onValueChange = { draft = it },
             label = { Text("Email address") },
             singleLine = true,
+            shape = RoundedCornerShape(12.dp),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done, autoCorrectEnabled = false),
             keyboardActions = KeyboardActions(onDone = { add() }),
             modifier = Modifier.weight(1f).testTag("share_email"),
@@ -250,7 +252,8 @@ private fun DefaultSharing(emails: List<String>, onChange: (List<String>) -> Uni
             ) {
                 TonalIcon(AppIcons.Email)
                 // Addresses wrap instead of losing their domain to an ellipsis.
-                Text(email, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).testTag("share_${email}"))
+                // A zero-width space before "@" lets a long address break there rather than inside the domain.
+                Text(email.replace("@", "\u200B@"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).testTag("share_${email}"))
                 IconButton(onClick = { onChange(emails - email) }, modifier = Modifier.testTag("remove_${email}")) {
                     Icon(AppIcons.Close, contentDescription = "Stop sharing new lists with $email")
                 }
@@ -296,15 +299,22 @@ fun SignInScreen(
                     val ready = displayName.isNotBlank() && isPlausibleEmail(email) && !busy
                     OutlinedTextField(
                         value = displayName, onValueChange = { displayName = it }, label = { Text("Your name") },
-                        placeholder = { Text("Alex") }, singleLine = true,
+                        placeholder = { Text("Alex") }, singleLine = true, shape = RoundedCornerShape(12.dp),
                         supportingText = { Text("Shown to people you share lists with") },
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
                         modifier = Modifier.fillMaxWidth().testTag("display_name"),
                     )
                     OutlinedTextField(
                         value = email, onValueChange = { email = it }, label = { Text("Email") },
-                        placeholder = { Text("alex@example.com") }, singleLine = true,
-                        readOnly = state.recoveringEmail != null,
+                        placeholder = { Text("alex@example.com") }, singleLine = true, shape = RoundedCornerShape(12.dp),
+                        // Locked to the expired account, and looking locked: readable text, no focus ring.
+                        enabled = state.recoveringEmail == null,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                            disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            disabledSupportingTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            disabledBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        ),
                         supportingText = state.recoveringEmail?.let { { Text("To use another account, sign out in Settings first.") } },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done, autoCorrectEnabled = false),
                         keyboardActions = KeyboardActions(onDone = { if (ready) onRequestCode(displayName, email) }),
@@ -326,7 +336,9 @@ fun SignInScreen(
                 SignInState.Step.VERIFY -> {
                     val focus = remember { FocusRequester() }
                     LaunchedEffect(state.codeRequest) { focus.requestFocus() }
-                    Text("Check your email", style = MaterialTheme.typography.headlineSmall)
+                    // A refused code is cleared, so the next try is typed fresh; the error stays until then.
+                    LaunchedEffect(state.error) { if (state.error != null) code = "" }
+                    Text("Check your email", style = MaterialTheme.typography.titleMedium)
                     Column {
                         Text("Enter the code sent to", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -341,12 +353,15 @@ fun SignInScreen(
                         // Codes are 6 letters and digits; typed lowercase is the same code. The 6th character signs in.
                         onValueChange = { typed ->
                             val next = typed.filter { it.isLetterOrDigit() }.uppercase().take(CODE_LENGTH)
-                            if (next != code) onCodeEdited()
+                            // Only a change submits: a 7th key press leaves the code as it was and must not resend it.
+                            val changed = next != code
                             code = next
-                            if (next.length == CODE_LENGTH && !busy) onVerify(next)
+                            if (changed) onCodeEdited()
+                            if (changed && next.length == CODE_LENGTH && !busy) onVerify(next)
                         },
                         label = { Text("6-character code") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         isError = state.error != null,
                         supportingText = state.error?.let { error ->
                             {

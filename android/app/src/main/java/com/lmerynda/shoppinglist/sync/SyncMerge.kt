@@ -27,14 +27,14 @@ fun afterPull(localDirty: Boolean, deleted: Boolean): Apply = when {
 }
 
 fun RemoteList.toEntity(localRev: Long) =
-    ListEntity(id, name, ownerId, ownerName, createdAt, deleted = false, dirty = false, localRev = localRev)
+    ListEntity(id, name, ownerId, ownerName, createdAt, deleted = false, dirty = false, localRev = localRev, sharedWith = "[]")
 
 fun RemoteItem.toEntity(localRev: Long) = ItemEntity(
     id = id, listId = listId, name = name, normalizedName = normalizedName, categoryKey = categoryKey, status = status,
     createdAt = createdAt, updatedAt = updatedAt, completedAt = completedAt, deleted = false, dirty = false, localRev = localRev,
 )
 
-fun ListEntity.toPush() = PushList(id, name, createdAt, deleted)
+fun ListEntity.toPush() = PushList(id, name, createdAt, deleted, SyncEngine.parseEmails(sharedWith))
 
 fun ItemEntity.toPush() = PushItem(id, listId, name, status, createdAt, updatedAt, completedAt)
 

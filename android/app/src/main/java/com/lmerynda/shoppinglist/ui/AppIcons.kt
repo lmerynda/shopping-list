@@ -66,16 +66,24 @@ object AppIcons {
     private val categories = mapOf(
         "produce" to icon("produce", "M12 21c-5-3-7-8-5-13 5 0 9 3 10 8", "M12 21c0-7 3-12 8-15 1 7-2 12-8 15Z"),
         "dairy" to icon("dairy", "m8 3 8 0 1 4 2 3v11H5V10l2-3 1-4Z", "M7 7h10M12 10v11"),
-        "meat" to icon("meat", circle(15f, 9f, 5.5f), "M11.2 12.8 6.5 17.5", circle(5f, 19f, 1.6f), circle(7.2f, 19.8f, 1.2f)),
+        // A drumstick: an uneven meaty body, a short bone and its two-lobed end (a round body read as a magnifier).
+        "meat" to icon(
+            "meat", "M10.6 13.4C8.3 11.2 8.6 6.9 11.6 4.6c2.8-2.2 7-1.6 8.6 1.2 1.7 2.9.4 6.9-2.8 8.1-2.4 1-5.1.9-6.8-.5Z",
+            "M10.6 13.4 6.9 17.1", circle(5f, 16.6f, 1.5f), circle(7.4f, 19f, 1.5f),
+        ),
         "pantry" to icon("pantry", rect(7f, 3f, 10f, 3.5f, 1f), "M6 6.5h12v12.5a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2Z", "M6 11h12M6 16h12"),
         "frozen" to icon("frozen", "M12 2v20M4 6l16 12M20 6 4 18M9 4l3 3 3-3M3 10l4 1-1 4M18 9l-1 4 4 1M9 20l3-3 3 3"),
         "bakery" to icon(
             "bakery", "M6 20c-3-1-3-5 0-7-2-3 1-6 4-5 1-4 7-4 8 0 3 1 3 5 1 7 2 3-1 5-4 5H6Z", "m9 12 2-2M13 14l2-2M9 17l2-2",
         ),
-        "household" to icon("household", "M3.5 11 12 4l8.5 7", "M6 9.5V20h12V9.5", "M10 20v-5h4v5"),
+        // A spray bottle: cleaning, not "home".
+        "household" to icon(
+            "household", rect(6f, 10f, 9f, 11f, 2f), "M8.5 10V7h4v3", "M12.5 7.5h2.5l1.5 1.5", "M8 7 7 4h7",
+            dot(19f, 6f, .6f), dot(20.5f, 8.5f, .6f), dot(19f, 11f, .6f),
+        ),
         "pharmacy" to icon("pharmacy", rect(4f, 7f, 16f, 13f, 2f), "M9 7V4h6v3M12 10v7M8.5 13.5h7"),
     )
 
-    /** Category icon, or null for "other": those rows get a neutral basket instead of repeating the list icon. */
+    /** Category icon, or null for "other": those rows get no tile (see ListScreen's ItemRow). */
     fun category(key: String): ImageVector? = categories[key]
 }

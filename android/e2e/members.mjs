@@ -190,7 +190,7 @@ ns = await waitFor('Partner list with 6 items', n => textOf('list_detail_Partner
 console.log(`  on home ${Date.now() - started} ms after the partner created it`);
 await openList('Partner list');
 ns = await waitFor('six items', n => itemOrder(n).length === 6);
-assert.equal(textOf('subtitle', ns), '6 items left · Shared by Partner');
+assert.equal(textOf('subtitle', ns), '6 to buy · Shared by Partner');
 console.log(`  order: ${itemOrder(ns).join(', ')}`);
 assert.deepEqual([...itemOrder(ns)].sort(), [...names].sort(), 'every name arrives intact');
 // Within a category the order is creation time, not text: "Item 10" stays between "Item 2" and "Item 1".

@@ -34,7 +34,7 @@ const answer = await call("/api/sync/push", {
   token: owner.token,
   method: "POST",
   body: {
-    lists: [{ id: listId, name: "Smoke", createdAt: now, deleted: false }],
+    lists: [{ id: listId, name: "Smoke", createdAt: now, deleted: false, shareEmails: [wifeEmail] }],
     items: [{ id: randomUUID(), listId, name: "Jabłka", status: "active", createdAt: now, updatedAt: now, completedAt: null }],
   },
 });

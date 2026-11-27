@@ -39,7 +39,7 @@ sealed interface Answer<out T> {
     data class Gone(override val id: String) : Answer<Nothing>
 }
 
-data class PushList(val id: String, val name: String, val createdAt: String, val deleted: Boolean)
+data class PushList(val id: String, val name: String, val createdAt: String, val deleted: Boolean, val shareEmails: List<String>)
 data class PushItem(
     val id: String,
     val listId: String,
@@ -80,7 +80,15 @@ class SyncApi(private val baseUrl: String, val http: OkHttpClient = defaultClien
 
     fun push(token: String, lists: List<PushList>, items: List<PushItem>): PushAnswer {
         val body = JSONObject()
-            .put("lists", JSONArray(lists.map { JSONObject().put("id", it.id).put("name", it.name).put("createdAt", it.createdAt).put("deleted", it.deleted) }))
+            .put(
+                "lists",
+                JSONArray(
+                    lists.map {
+                        JSONObject().put("id", it.id).put("name", it.name).put("createdAt", it.createdAt).put("deleted", it.deleted)
+                            .put("shareEmails", JSONArray(it.shareEmails))
+                    },
+                ),
+            )
             .put("items", JSONArray(items.map {
                 JSONObject().put("id", it.id).put("listId", it.listId).put("name", it.name).put("status", it.status)
                     .put("createdAt", it.createdAt).put("updatedAt", it.updatedAt).put("completedAt", it.completedAt ?: JSONObject.NULL)

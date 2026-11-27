@@ -386,12 +386,16 @@ export class AppStore {
     return inferDefaultCategory(name);
   }
 
+  /** A list made online (the PWA): shared with the owner's default sharing as it is now. */
   async createList(userId: number, listId: string, name: string) {
-    return this.write((db) => this.insertList(db, userId, listId, name, now()));
+    return this.write(async (db) => {
+      const shares = await db.query<{ email: string }>("SELECT email FROM default_shares WHERE user_id = $1", [userId]);
+      return this.insertList(db, userId, listId, name, now(), shares.rows.map((row) => row.email));
+    });
   }
 
-  /** Creates the list with the owner's default shares. A repeated id is a no-op (the client retried). */
-  private async insertList(db: Queryable, userId: number, listId: string, name: string, createdAt: string) {
+  /** Creates the list shared with `shareEmails`. A repeated id is a no-op (the client retried). */
+  private async insertList(db: Queryable, userId: number, listId: string, name: string, createdAt: string, shareEmails: string[]) {
     const inserted = await db.query(
       "INSERT INTO shopping_lists (id, owner_id, name, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING",
       [listId, userId, name.trim(), createdAt],
@@ -399,8 +403,7 @@ export class AppStore {
     if (inserted.rowCount === 0) {
       return listId;
     }
-    const shares = await db.query<{ email: string }>("SELECT email FROM default_shares WHERE user_id = $1", [userId]);
-    for (const { email } of shares.rows) {
+    for (const email of new Set(shareEmails.map((value) => value.trim().toLowerCase()))) {
       await db.query("INSERT INTO list_shares (list_id, email, created_at) VALUES ($1, $2, $3)", [listId, email, createdAt]);
     }
     return listId;
@@ -458,7 +461,10 @@ export class AppStore {
     };
   }
 
-  /** Adds an item, or returns the id of the active item with the same name already on the list. */
+  /**
+   * Adds an item, or returns the id of the active item with the same name already on the list. A checked item of that
+   * name is put back instead of adding a second one, so a name is never both to buy and checked.
+   */
   async addListItem(userId: number, listId: string, itemId: string, name: string) {
     return this.write(async (db) => {
       await this.ensureListAccess(userId, listId, db);
@@ -472,6 +478,15 @@ export class AppStore {
       if (existingActive.rows[0]) {
         return existingActive.rows[0].id;
       }
+      // A retried request (the same item id) changes nothing, even if that item was checked off since.
+      const retried = await db.query("SELECT 1 FROM items WHERE id = $1", [itemId]);
+      if (retried.rowCount) {
+        return itemId;
+      }
+      const checked = await this.reviveCheckedItem(db, listId, normalized, name.trim(), timestamp);
+      if (checked) {
+        return checked;
+      }
       await db.query(
         `
           INSERT INTO items (id, list_id, name, normalized_name, category_key, status, created_at, updated_at, completed_at)
@@ -482,6 +497,25 @@ export class AppStore {
       );
       return itemId;
     });
+  }
+
+  /** Puts the most recently checked item of that name back to buy; returns its id, or null when there is none. */
+  private async reviveCheckedItem(db: Queryable, listId: string, normalized: string, name: string, timestamp: string) {
+    const revived = await db.query<{ id: string }>(
+      `
+        UPDATE items
+        SET status = 'active', completed_at = NULL, name = $3, updated_at = $4
+        WHERE id = (
+          SELECT id FROM items
+          WHERE list_id = $1 AND normalized_name = $2 AND status = 'completed' AND deleted_at IS NULL
+          ORDER BY completed_at DESC NULLS LAST, updated_at DESC
+          LIMIT 1
+        )
+        RETURNING id
+      `,
+      [listId, normalized, name, timestamp],
+    );
+    return revived.rows[0]?.id ?? null;
   }
 
   private async recordItemHistory(db: Queryable, userId: number, listId: string, name: string, timestamp: string) {
@@ -681,7 +715,7 @@ export class AppStore {
             lists.push({ id: list.id, gone: true });
             continue;
           }
-          await this.insertList(db, userId, list.id, list.name, clamp(list.createdAt));
+          await this.insertList(db, userId, list.id, list.name, clamp(list.createdAt), list.shareEmails);
           touched.add(list.id);
           row = (await this.syncListRow(db, list.id))!;
         } else if (!(await this.canSeeList(db, row, userId, email))) {
@@ -721,8 +755,13 @@ export class AppStore {
                   [item.listId, normalized],
                 )
               : { rowCount: 0 };
-          // A second active item with the same name merges into the first: it is stored as a tombstone.
-          const deletedAt = duplicate.rowCount ? serverNow.toISOString() : null;
+          // A second active item with the same name merges into the first, and a new active item whose name is
+          // checked on the list puts that item back: either way the new one is stored as a tombstone.
+          const revived =
+            item.status === "active" && !duplicate.rowCount
+              ? await this.reviveCheckedItem(db, item.listId, normalized, name, updatedAt)
+              : null;
+          const deletedAt = duplicate.rowCount || revived ? serverNow.toISOString() : null;
           await db.query(
             `
               INSERT INTO items (id, list_id, name, normalized_name, category_key, status, created_at, updated_at, completed_at, deleted_at)

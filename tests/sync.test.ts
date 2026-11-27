@@ -40,7 +40,7 @@ describe("sync", () => {
 
   async function newList(name = "Weekend") {
     const id = randomUUID();
-    await store.pushChanges(owner, push({ lists: [{ id, name, createdAt: minutesAgo(30), deleted: false }] }));
+    await store.pushChanges(owner, push({ lists: [{ id, name, createdAt: minutesAgo(30), deleted: false, shareEmails: ["wife@example.com"] }] }));
     return id;
   }
 
@@ -49,7 +49,7 @@ describe("sync", () => {
     const milk = item(listId, "Jabłka i mleko");
     const answer = await store.pushChanges(
       owner,
-      push({ lists: [{ id: listId, name: "Weekend", createdAt: minutesAgo(30), deleted: false }], items: [milk] }),
+      push({ lists: [{ id: listId, name: "Weekend", createdAt: minutesAgo(30), deleted: false, shareEmails: ["wife@example.com"] }], items: [milk] }),
     );
 
     expect(answer.lists[0]).toMatchObject({ id: listId, name: "Weekend", ownerId: owner, ownerName: "Owner", deleted: false });
@@ -64,7 +64,7 @@ describe("sync", () => {
 
   test("pushing the same changes twice is idempotent", async () => {
     const listId = randomUUID();
-    const body = push({ lists: [{ id: listId, name: "Weekend", createdAt: minutesAgo(30), deleted: false }], items: [item(listId, "Milk")] });
+    const body = push({ lists: [{ id: listId, name: "Weekend", createdAt: minutesAgo(30), deleted: false, shareEmails: ["wife@example.com"] }], items: [item(listId, "Milk")] });
     const first = await store.pushChanges(owner, body);
     const second = await store.pushChanges(owner, body);
 
@@ -149,7 +149,7 @@ describe("sync", () => {
     const sneaky = item(listId, "Chips");
     const answer = await store.pushChanges(
       stranger,
-      push({ lists: [{ id: listId, name: "Mine now", createdAt: minutesAgo(1), deleted: true }], items: [sneaky] }),
+      push({ lists: [{ id: listId, name: "Mine now", createdAt: minutesAgo(1), deleted: true, shareEmails: ["wife@example.com"] }], items: [sneaky] }),
     );
     expect(answer.lists).toEqual([{ id: listId, gone: true }]);
     expect(answer.items).toEqual([{ id: sneaky.id, gone: true }]);
@@ -158,7 +158,7 @@ describe("sync", () => {
 
   test("a member's delete is refused and the answer restores the list", async () => {
     const listId = await newList();
-    const answer = await store.pushChanges(wife, push({ lists: [{ id: listId, name: "Weekend", createdAt: minutesAgo(30), deleted: true }] }));
+    const answer = await store.pushChanges(wife, push({ lists: [{ id: listId, name: "Weekend", createdAt: minutesAgo(30), deleted: true, shareEmails: ["wife@example.com"] }] }));
     expect(answer.lists[0]).toMatchObject({ id: listId, deleted: false });
   });
 
@@ -167,7 +167,7 @@ describe("sync", () => {
     await store.pushChanges(owner, push({ items: [item(listId, "Milk")] }));
     const before = await store.getChanges(wife, 0, 500);
 
-    await store.pushChanges(owner, push({ lists: [{ id: listId, name: "Weekend", createdAt: minutesAgo(30), deleted: true }] }));
+    await store.pushChanges(owner, push({ lists: [{ id: listId, name: "Weekend", createdAt: minutesAgo(30), deleted: true, shareEmails: ["wife@example.com"] }] }));
     const after = await store.getChanges(wife, before.cursor, 500);
 
     expect(after.lists).toEqual([expect.objectContaining({ id: listId, deleted: true })]);
@@ -176,7 +176,7 @@ describe("sync", () => {
 
   test("a list deleted before the server ever saw it is gone", async () => {
     const listId = randomUUID();
-    const answer = await store.pushChanges(owner, push({ lists: [{ id: listId, name: "Oops", createdAt: minutesAgo(1), deleted: true }] }));
+    const answer = await store.pushChanges(owner, push({ lists: [{ id: listId, name: "Oops", createdAt: minutesAgo(1), deleted: true, shareEmails: ["wife@example.com"] }] }));
     expect(answer.lists).toEqual([{ id: listId, gone: true }]);
   });
 
@@ -266,8 +266,56 @@ describe("sync", () => {
     expect(ok({ lists: [], items: [{ ...item(listId, "Milk"), id: "42" }] })).toBe(false);
     expect(ok({ lists: [], items: [{ ...item(listId, "Milk"), status: "deleted" }] })).toBe(false);
     expect(ok({ lists: [], items: [{ ...item(listId, "Milk"), updatedAt: "yesterday" }] })).toBe(false);
-    expect(ok({ lists: [{ id: listId, name: "x".repeat(80), createdAt: minutesAgo(1), deleted: false }], items: [] })).toBe(true);
-    expect(ok({ lists: [{ id: listId, name: "x".repeat(81), createdAt: minutesAgo(1), deleted: false }], items: [] })).toBe(false);
+    expect(ok({ lists: [{ id: listId, name: "x".repeat(80), createdAt: minutesAgo(1), deleted: false, shareEmails: ["wife@example.com"] }], items: [] })).toBe(true);
+    expect(ok({ lists: [{ id: listId, name: "x".repeat(81), createdAt: minutesAgo(1), deleted: false, shareEmails: ["wife@example.com"] }], items: [] })).toBe(false);
     expect(ok({ lists: [], items: Array.from({ length: 501 }, () => item(listId, "Milk")) })).toBe(false);
+    // The sharing snapshot is required, holds emails only, and has a sane cap.
+    const list = { id: listId, name: "Weekend", createdAt: minutesAgo(1), deleted: false };
+    expect(ok({ lists: [list], items: [] })).toBe(false);
+    expect(ok({ lists: [{ ...list, shareEmails: [] }], items: [] })).toBe(true);
+    expect(ok({ lists: [{ ...list, shareEmails: ["not an email"] }], items: [] })).toBe(false);
+    expect(ok({ lists: [{ ...list, shareEmails: Array.from({ length: 51 }, (_, i) => `p${i}@example.com`) }], items: [] })).toBe(false);
+  });
+
+  test("a list is shared as it was when made, not with defaults added before it reached the server", async () => {
+    // Made offline while sharing nothing; meanwhile the owner's defaults name the wife (set in beforeEach).
+    const privateId = randomUUID();
+    const sharedId = randomUUID();
+    await store.pushChanges(
+      owner,
+      push({
+        lists: [
+          { id: privateId, name: "Private", createdAt: minutesAgo(30), deleted: false, shareEmails: [] },
+          { id: sharedId, name: "Shared", createdAt: minutesAgo(30), deleted: false, shareEmails: ["Wife@Example.com", "wife@example.com"] },
+        ],
+      }),
+    );
+    const wifeSees = (await store.getListSummaries(wife)).map((list) => list.id);
+    expect(wifeSees).toContain(sharedId);
+    expect(wifeSees).not.toContain(privateId);
+    expect((await store.getListSummaries(owner)).find((list) => list.id === privateId)?.shared).toBe(false);
+  });
+
+  test("a new item whose name is checked on the list puts that item back: one Milk, never two", async () => {
+    const listId = await newList();
+    const milk = item(listId, "Milk", { createdAt: minutesAgo(20), updatedAt: minutesAgo(20) });
+    await store.pushChanges(owner, push({ items: [milk] }));
+    await store.pushChanges(owner, push({ items: [{ ...milk, status: "completed", updatedAt: minutesAgo(15), completedAt: minutesAgo(15) }] }));
+
+    const again = item(listId, "milk", { createdAt: minutesAgo(5), updatedAt: minutesAgo(5) });
+    const answer = await store.pushChanges(owner, push({ items: [again] }));
+    expect(answer.items[0]).toMatchObject({ id: again.id, deleted: true });
+
+    const state = await store.getListState(owner, listId);
+    expect(state.activeItems.map((row) => [row.id, row.name])).toEqual([[milk.id, "milk"]]);
+    expect(state.completedItems).toEqual([]);
+  });
+
+  test("a checked-off completed push of a name stays a separate checked item", async () => {
+    const listId = await newList();
+    const first = item(listId, "Eggs", { status: "completed", completedAt: minutesAgo(10) });
+    const second = item(listId, "Eggs", { status: "completed", completedAt: minutesAgo(9) });
+    await store.pushChanges(owner, push({ items: [first, second] }));
+    expect((await store.getListState(owner, listId)).completedItems).toHaveLength(2);
   });
 });

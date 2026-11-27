@@ -39,6 +39,9 @@ export const syncPushSchema = z.object({
         name: z.string().trim().min(1).max(80),
         createdAt: isoTime,
         deleted: z.boolean(),
+        // Who the list was shared with when it was made (the device's default sharing then). A list made offline
+        // must not pick up defaults added before it reached the server.
+        shareEmails: z.array(z.email().max(254)).max(50),
       }),
     )
     .max(500),

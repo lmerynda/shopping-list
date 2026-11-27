@@ -72,7 +72,9 @@ class Repository(
         val trimmed = validListName(name) ?: return null
         val id = newId()
         db.withTransaction {
-            dao.insertList(ListEntity(id, trimmed, null, null, isoTimestamp(now()), deleted = false, dirty = true, localRev = 1))
+            // Shared as default sharing stands now, even if it changes before the list reaches the server.
+            val sharedWith = dao.kv(Kv.SHARE_EMAILS) ?: "[]"
+            dao.insertList(ListEntity(id, trimmed, null, null, isoTimestamp(now()), deleted = false, dirty = true, localRev = 1, sharedWith = sharedWith))
         }
         sync.localChange()
         return id

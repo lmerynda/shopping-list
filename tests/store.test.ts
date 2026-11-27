@@ -154,6 +154,20 @@ describe("AppStore", () => {
     expect(state.completedItems.map((item) => item.id)).toEqual([itemId]);
   });
 
+  test("adding a name that is checked on the list puts that item back instead of adding a second", async () => {
+    const userId = (await store.devLogin("owner@example.com", "Owner")).session.user.id;
+    const listId = randomUUID();
+    await store.createList(userId, listId, "Weekend");
+    const milk = await store.addListItem(userId, listId, randomUUID(), "Milk");
+    await store.updateItem(userId, milk, { status: "completed" });
+
+    const again = await store.addListItem(userId, listId, randomUUID(), "MILK ");
+    expect(again).toBe(milk);
+    const state = await store.getListState(userId, listId);
+    expect(state.activeItems.map((item) => [item.id, item.name])).toEqual([[milk, "MILK"]]);
+    expect(state.completedItems).toEqual([]);
+  });
+
   test("shares new lists with default share emails", async () => {
     const ownerCode = await store.requestMagicCode("owner@example.com", "Owner");
     const ownerSession = await store.verifyMagicCode("owner@example.com", ownerCode);
