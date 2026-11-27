@@ -282,7 +282,8 @@ describe("sync", () => {
     expect(ok({ lists: [list], items: [] })).toBe(false);
     expect(ok({ lists: [{ ...list, shareEmails: [] }], items: [] })).toBe(true);
     expect(ok({ lists: [{ ...list, shareEmails: ["not an email"] }], items: [] })).toBe(false);
-    expect(ok({ lists: [{ ...list, shareEmails: Array.from({ length: 51 }, (_, i) => `p${i}@example.com`) }], items: [] })).toBe(false);
+    expect(ok({ lists: [{ ...list, shareEmails: Array.from({ length: 20 }, (_, i) => `p${i}@example.com`) }], items: [] })).toBe(true);
+    expect(ok({ lists: [{ ...list, shareEmails: Array.from({ length: 21 }, (_, i) => `p${i}@example.com`) }], items: [] })).toBe(false);
   });
 
   test("a list is shared as it was when made, not with defaults added before it reached the server", async () => {
@@ -350,6 +351,28 @@ describe("sync", () => {
     state = await store.getListState(owner, other);
     expect(state.activeItems).toEqual([]);
     expect(state.completedItems.map((row) => row.id)).toEqual([mine2.id]);
+  });
+
+  test("a newer edit under an id that merged away reaches the surviving item", async () => {
+    // Two phones add Milk; the second add merges into the first, but that phone never gets the answer.
+    const listId = await newList();
+    const first = item(listId, "Milk", { createdAt: minutesAgo(20), updatedAt: minutesAgo(20) });
+    await store.pushChanges(owner, push({ items: [first] }));
+    const second = item(listId, "Milk", { createdAt: minutesAgo(15), updatedAt: minutesAgo(15) });
+    await store.pushChanges(wife, push({ items: [second] }));
+
+    // That phone checks its Milk offline, then reconnects: the check reaches the one Milk.
+    const checked = { ...second, status: "completed" as const, updatedAt: minutesAgo(5), completedAt: minutesAgo(5) };
+    const answer = await store.pushChanges(wife, push({ items: [checked] }));
+    expect(answer.items[0]).toMatchObject({ id: second.id, deleted: true });
+    expect(answer.touchedListIds).toEqual([listId]);
+    const state = await store.getListState(owner, listId);
+    expect(state.activeItems).toEqual([]);
+    expect(state.completedItems.map((row) => row.id)).toEqual([first.id]);
+
+    // An older edit under that id afterwards changes nothing.
+    await store.pushChanges(wife, push({ items: [{ ...second, updatedAt: minutesAgo(10) }] }));
+    expect((await store.getListState(owner, listId)).completedItems.map((row) => row.id)).toEqual([first.id]);
   });
 
   test("a newer offline add puts a checked item back, and replaying it changes nothing", async () => {

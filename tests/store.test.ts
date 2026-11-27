@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import type pg from "pg";
 import { AppStore, SESSION_TTL_MS } from "../server/store";
 import { freshDatabase } from "./pg";
+import { shareSettingsSchema } from "../server/schema";
 
 describe("AppStore", () => {
   let store: AppStore;
@@ -183,6 +184,14 @@ describe("AppStore", () => {
     const state = await store.getListState(userId, listId);
     expect(state.activeItems).toEqual([]);
     expect(state.completedItems.map((item) => item.id)).toEqual([milk]);
+  });
+
+  test("default sharing takes at most 20 addresses the sync push would accept", () => {
+    const ok = (emails: string[]) => shareSettingsSchema.safeParse({ emails }).success;
+    expect(ok(Array.from({ length: 20 }, (_, i) => `p${i}@example.com`))).toBe(true);
+    expect(ok(Array.from({ length: 21 }, (_, i) => `p${i}@example.com`))).toBe(false);
+    expect(ok(["ana@example.c"])).toBe(false);
+    expect(ok([`${"a".repeat(250)}@x.io`])).toBe(false);
   });
 
   test("shares new lists with default share emails", async () => {

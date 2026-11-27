@@ -145,8 +145,20 @@ class SyncEngine(
         }
     }
 
+    /**
+     * Default sharing both ways: a local edit is sent; otherwise the account's current defaults are fetched, so a change
+     * made on the web (someone removed) reaches this phone before it shares a new list with them. A refused local edit
+     * is left as it is for the user to correct.
+     */
     private suspend fun pushShareSettings(token: String) {
-        if (dao.kv(Kv.SHARES_DIRTY) == null) return
+        if (dao.kv(Kv.SHARES_DIRTY) == null) {
+            if (dao.kv(Kv.SHARES_REJECTED) != null) return
+            val current = JSONArray(api.getShareSettings(token)).toString()
+            db.withTransaction {
+                if (dao.kv(Kv.SHARES_DIRTY) == null && dao.kv(Kv.SHARES_REJECTED) == null) dao.putKv(KvEntity(Kv.SHARE_EMAILS, current))
+            }
+            return
+        }
         val sent = dao.kv(Kv.SHARE_EMAILS).orEmpty()
         val saved = try {
             api.putShareSettings(token, parseEmails(sent))
@@ -186,7 +198,7 @@ class SyncEngine(
                     when (afterPush(sentListRevs.getValue(entry.id), local?.localRev, entry is Answer.Gone, row?.deleted == true)) {
                         Apply.KEEP_LOCAL -> Unit
                         Apply.DELETE -> deleteListLocally(entry.id)
-                        Apply.REPLACE -> dao.upsertList(row!!.toEntity(local!!.localRev))
+                        Apply.REPLACE -> dao.upsertList(row!!.toEntity(local!!.localRev, local.sharedWith))
                     }
                 }
                 for (entry in answer.items) {
@@ -212,7 +224,7 @@ class SyncEngine(
                     when (afterPull(local?.dirty == true, list.deleted)) {
                         Apply.KEEP_LOCAL -> Unit
                         Apply.DELETE -> deleteListLocally(list.id)
-                        Apply.REPLACE -> dao.upsertList(list.toEntity(local?.localRev ?: 0))
+                        Apply.REPLACE -> dao.upsertList(list.toEntity(local?.localRev ?: 0, local?.sharedWith ?: "[]"))
                     }
                 }
                 for (item in changes.items) {

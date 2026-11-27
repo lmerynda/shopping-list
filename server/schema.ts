@@ -15,8 +15,12 @@ export const createListSchema = z.object({
   name: z.string().trim().min(1).max(80),
 });
 
+/** Default sharing: at most 20 people. A list's sharing snapshot (sync push) has the same limits. */
+export const shareEmailSchema = z.email().max(254);
+export const MAX_SHARE_EMAILS = 20;
+
 export const shareSettingsSchema = z.object({
-  emails: z.array(z.string().email()).max(20),
+  emails: z.array(shareEmailSchema).max(MAX_SHARE_EMAILS),
 });
 
 export const addItemSchema = z.object({
@@ -41,7 +45,7 @@ export const syncPushSchema = z.object({
         deleted: z.boolean(),
         // Who the list was shared with when it was made (the device's default sharing then). A list made offline
         // must not pick up defaults added before it reached the server.
-        shareEmails: z.array(z.email().max(254)).max(50),
+        shareEmails: z.array(shareEmailSchema).max(MAX_SHARE_EMAILS),
       }),
     )
     .max(500),

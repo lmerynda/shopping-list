@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -48,6 +49,13 @@ import kotlinx.coroutines.delay
 /** Exposes test tags as uiautomator resource ids. Needed on the root and on every dialog/popup (own composition). */
 @OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.exposeTestTags(): Modifier = semantics { testTagsAsResourceId = true }
+
+/** "Shared with ana@example.com", "Shared with 2 people"; null when nobody. */
+fun sharedWithLabel(emails: List<String>): String? = when (emails.size) {
+    0 -> null
+    1 -> "Shared with ${emails[0]}"
+    else -> "Shared with ${emails.size} people"
+}
 
 /** "1 item", "3 items". */
 fun plural(count: Int, one: String, many: String): String = "$count ${if (count == 1) one else many}"
@@ -175,7 +183,15 @@ fun SyncStatusLine(status: SyncStatus, onSignIn: () -> Unit) {
             .padding(horizontal = 16.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(if (status.sessionLost) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
-            .then(if (status.sessionLost) Modifier.clickable(onClickLabel = "Sign in again", onClick = onSignIn) else Modifier)
+            .then(
+                if (status.sessionLost) {
+                    Modifier
+                        .clickable(onClickLabel = "Sign in again", role = Role.Button, onClick = onSignIn)
+                        .semantics(mergeDescendants = true) {}
+                } else {
+                    Modifier
+                },
+            )
             .defaultMinSize(minHeight = 44.dp)
             .padding(horizontal = 14.dp, vertical = 8.dp)
             .semantics { liveRegion = LiveRegionMode.Polite }

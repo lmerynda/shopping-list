@@ -63,7 +63,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -75,7 +78,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lmerynda.shoppinglist.db.ItemEntity
 import com.lmerynda.shoppinglist.domain.Suggestion
+import com.lmerynda.shoppinglist.domain.ITEM_NAME_MAX
 import com.lmerynda.shoppinglist.domain.validItemName
+import com.lmerynda.shoppinglist.sync.SyncEngine
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 
@@ -160,7 +165,7 @@ fun ListScreen(
                             }
                         }
                     }
-                    itemsIndexed(loaded.active, completed = false, tiles = loaded.active.any { AppIcons.category(it.categoryKey) != null }, onToggle = onMarkBought)
+                    itemsIndexed(loaded.active, completed = false, tiles = loaded.active.any { AppIcons.forItem(it.normalizedName, it.categoryKey) != null }, onToggle = onMarkBought)
                     if (loaded.completed.isNotEmpty()) {
                         item(key = "checked") {
                             CheckedToggle(loaded.completed.size, checkedOpen, Modifier.animateItem()) { checkedOpen = !checkedOpen }
@@ -168,7 +173,7 @@ fun ListScreen(
                         if (checkedOpen) {
                             itemsIndexed(
                                 loaded.completed, completed = true,
-                                tiles = loaded.completed.any { AppIcons.category(it.categoryKey) != null }, onToggle = { onReAdd(it.id) },
+                                tiles = loaded.completed.any { AppIcons.forItem(it.normalizedName, it.categoryKey) != null }, onToggle = { onReAdd(it.id) },
                             )
                         }
                     }
@@ -210,7 +215,7 @@ private fun listSubtitle(loaded: ListState.Loaded): String? {
         loaded.completed.isNotEmpty() -> "All checked"
         else -> null
     }
-    val owner = if (loaded.mine) null else "Shared by ${loaded.list.ownerName ?: "someone"}"
+    val owner = if (loaded.mine) sharedWithLabel(SyncEngine.parseEmails(loaded.list.sharedWith)) else "Shared by ${loaded.list.ownerName ?: "someone"}"
     return listOfNotNull(left, owner).joinToString(" · ").ifEmpty { null }
 }
 
@@ -264,7 +269,7 @@ private fun ItemRow(item: ItemEntity, completed: Boolean, tiles: Boolean, onTogg
     ) {
         // "Other" items (and names the categories don't know, such as non-English ones) get no tile, not a repeated
         // placeholder: in a section with tiles their text keeps the column, in one without the column goes.
-        val category = AppIcons.category(item.categoryKey)
+        val category = AppIcons.forItem(item.normalizedName, item.categoryKey)
         if (category != null) TonalIcon(category, iconSize = 21, neutral = completed) else if (tiles) Box(Modifier.size(40.dp))
         Text(
             item.name,
@@ -335,6 +340,7 @@ private fun Composer(
     onAdd: (String) -> Unit,
 ) {
     val canAdd = enabled && validItemName(query) != null
+    val over = query.trim().length - ITEM_NAME_MAX
     Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp) {
         Column(
             Modifier
@@ -343,6 +349,13 @@ private fun Composer(
                 .padding(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            if (over > 0) {
+                Text(
+                    "Too long: shorten it by ${plural(over, "character", "characters")}.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 24.dp).semantics { liveRegion = LiveRegionMode.Polite }.testTag("item_too_long"),
+                )
+            }
             AnimatedVisibility(visible = enabled && suggestions.isNotEmpty()) {
                 // A keyed LazyRow keeps the first visible chip in view when the ranking changes, which hid the new
                 // best suggestions off to the left after a chip tap. New suggestions always start at the best one.
@@ -400,7 +413,7 @@ private fun Composer(
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { if (canAdd) onAdd(query) }),
-                    modifier = Modifier.weight(1f).testTag("add_item_field"),
+                    modifier = Modifier.weight(1f).semantics { contentDescription = "Add an item" }.testTag("add_item_field"),
                     decorationBox = { inner ->
                         Box(contentAlignment = Alignment.CenterStart) {
                             if (query.isEmpty()) Text("Add an item", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)

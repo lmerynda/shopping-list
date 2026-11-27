@@ -67,11 +67,10 @@ object AppIcons {
         "produce" to icon("produce", "M12 21c-5-3-7-8-5-13 5 0 9 3 10 8", "M12 21c0-7 3-12 8-15 1 7-2 12-8 15Z"),
         "dairy" to icon("dairy", "m8 3 8 0 1 4 2 3v11H5V10l2-3 1-4Z", "M7 7h10M12 10v11"),
         // A drumstick: an uneven meaty body, a short bone and its two-lobed end (a round body read as a magnifier).
+        // A steak with its bone: no circle-and-handle silhouette to read as a magnifier.
         "meat" to icon(
-            "meat",
-            // Pear-shaped body narrowing into the bone, a solid bone stub, one knuckle.
-            "M9.5 14.5C6.5 11.5 7 6.5 10.5 4.2c3.2-2 7.8-.8 9.2 2.6 1.4 3.4-.6 7.2-4.2 8-2 .5-3.6.5-4.8 1.2",
-            Shape("M9.5 14.5 11 16l-3.6 3.6-1.5-1.5Z", filled = true), Shape(circle(5.2f, 19.3f, 1.9f), filled = true),
+            "meat", "M4.5 12.5C3.5 8 7 4.5 12 4.5c4.5 0 8 2.3 8 6 0 4.4-4.2 8.5-9.5 8.5-3.4 0-5.4-2.4-6-6.5Z",
+            circle(9f, 11.5f, 2f), "M13.5 9.5c1.5.5 2.5 1.5 3 3",
         ),
         "pantry" to icon("pantry", rect(7f, 3f, 10f, 3.5f, 1f), "M6 6.5h12v12.5a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2Z", "M6 11h12M6 16h12"),
         "frozen" to icon("frozen", "M12 2v20M4 6l16 12M20 6 4 18M9 4l3 3 3-3M3 10l4 1-1 4M18 9l-1 4 4 1M9 20l3-3 3 3"),
@@ -84,6 +83,13 @@ object AppIcons {
         ),
         "pharmacy" to icon("pharmacy", rect(4f, 7f, 16f, 13f, 2f), "M9 7V4h6v3M12 10v7M8.5 13.5h7"),
     )
+
+    private val Egg = icon("egg", "M12 3.5c3.3 0 6 4.8 6 9.3 0 4-2.7 6.7-6 6.7s-6-2.7-6-6.7c0-4.5 2.7-9.3 6-9.3Z")
+    private val EGGS = Regex("\\beggs?\\b")
+
+    /** The row's icon: its category's, except eggs, which sort as dairy but shouldn't look like milk. */
+    fun forItem(normalizedName: String, categoryKey: String): ImageVector? =
+        if (EGGS.containsMatchIn(normalizedName)) Egg else category(categoryKey)
 
     /** Category icon, or null for "other": those rows get no tile (see ListScreen's ItemRow). */
     fun category(key: String): ImageVector? = categories[key]

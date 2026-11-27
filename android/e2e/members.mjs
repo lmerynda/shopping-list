@@ -162,7 +162,11 @@ await typeText('share_email', partnerEmail);
 tap('add_share_email');
 await waitForControl(`remove_${partnerEmail}`);
 await typeText('share_email', partnerEmail.toUpperCase());
+// The same address in another case is already there: the field says so and nothing is added.
+adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); // the keyboard covers the message under the field
+await waitFor('already added', n => screenText(n).includes('Already added'));
 tap('add_share_email');
+await clearText('share_email');
 await typeText('share_email', `extra${tag}@example.com`);
 tap('add_share_email');
 await waitForControl(`remove_extra${tag}@example.com`);

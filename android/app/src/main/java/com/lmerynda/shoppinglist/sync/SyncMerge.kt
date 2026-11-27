@@ -26,8 +26,9 @@ fun afterPull(localDirty: Boolean, deleted: Boolean): Apply = when {
     else -> Apply.REPLACE
 }
 
-fun RemoteList.toEntity(localRev: Long) =
-    ListEntity(id, name, ownerId, ownerName, createdAt, deleted = false, dirty = false, localRev = localRev, sharedWith = "[]")
+/** [sharedWith]: the local snapshot, kept so the owner still sees who a list made here was shared with. */
+fun RemoteList.toEntity(localRev: Long, sharedWith: String) =
+    ListEntity(id, name, ownerId, ownerName, createdAt, deleted = false, dirty = false, localRev = localRev, sharedWith = sharedWith)
 
 fun RemoteItem.toEntity(localRev: Long) = ItemEntity(
     id = id, listId = listId, name = name, normalizedName = normalizedName, categoryKey = categoryKey, status = status,
@@ -35,7 +36,9 @@ fun RemoteItem.toEntity(localRev: Long) = ItemEntity(
 )
 
 // Only addresses the server accepts: one it refuses would fail the whole push.
-fun ListEntity.toPush() = PushList(id, name, createdAt, deleted, SyncEngine.parseEmails(sharedWith).filter(::isPlausibleEmail))
+// Snapshots come from default sharing, capped at 20 on both sides, so the cap only guards data from before it.
+fun ListEntity.toPush() =
+    PushList(id, name, createdAt, deleted, SyncEngine.parseEmails(sharedWith).filter(::isPlausibleEmail).take(MAX_SHARE_EMAILS))
 
 fun ItemEntity.toPush() = PushItem(id, listId, name, status, createdAt, updatedAt, completedAt)
 

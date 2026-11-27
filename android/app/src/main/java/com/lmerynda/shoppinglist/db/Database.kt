@@ -97,6 +97,8 @@ data class ListSummary(
     val ownerName: String?,
     val activeCount: Int,
     val completedCount: Int,
+    /** JSON array: who a list made on this phone was shared with ("[]" otherwise). */
+    val sharedWith: String,
 )
 
 data class HistoryRowRecord(
@@ -110,7 +112,7 @@ data class HistoryRowRecord(
 interface ShoppingDao {
     @Query(
         """
-        SELECT lists.id, lists.name, lists.ownerId, lists.ownerName,
+        SELECT lists.id, lists.name, lists.ownerId, lists.ownerName, lists.sharedWith,
                COUNT(CASE WHEN items.status = 'active' THEN 1 END) AS activeCount,
                COUNT(CASE WHEN items.status = 'completed' THEN 1 END) AS completedCount
         FROM lists

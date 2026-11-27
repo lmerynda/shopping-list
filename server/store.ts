@@ -486,10 +486,16 @@ export class AppStore {
             timestamp,
           ]);
         }
-        await this.insertItemRow(db, { id: itemId, listId, name: trimmed, status: "active", createdAt: timestamp, updatedAt: timestamp, completedAt: null, deletedAt: timestamp });
+        await this.insertItemRow(db, {
+          id: itemId, listId, name: trimmed, status: "active", createdAt: timestamp, updatedAt: timestamp, completedAt: null,
+          deletedAt: timestamp, mergedInto: existing.id,
+        });
         return existing.id;
       }
-      await this.insertItemRow(db, { id: itemId, listId, name: trimmed, status: "active", createdAt: timestamp, updatedAt: timestamp, completedAt: null, deletedAt: null });
+      await this.insertItemRow(db, {
+        id: itemId, listId, name: trimmed, status: "active", createdAt: timestamp, updatedAt: timestamp, completedAt: null,
+        deletedAt: null, mergedInto: null,
+      });
       return itemId;
     });
   }
@@ -511,15 +517,21 @@ export class AppStore {
 
   private async insertItemRow(
     db: Queryable,
-    row: { id: string; listId: string; name: string; status: "active" | "completed"; createdAt: string; updatedAt: string; completedAt: string | null; deletedAt: string | null },
+    row: {
+      id: string; listId: string; name: string; status: "active" | "completed"; createdAt: string; updatedAt: string;
+      completedAt: string | null; deletedAt: string | null; mergedInto: string | null;
+    },
   ) {
     await db.query(
       `
-        INSERT INTO items (id, list_id, name, normalized_name, category_key, status, created_at, updated_at, completed_at, deleted_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        INSERT INTO items (id, list_id, name, normalized_name, category_key, status, created_at, updated_at, completed_at, deleted_at, merged_into)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         ON CONFLICT (id) DO NOTHING
       `,
-      [row.id, row.listId, row.name, normalizeItemName(row.name), this.resolveCategory(row.name), row.status, row.createdAt, row.updatedAt, row.completedAt, row.deletedAt],
+      [
+        row.id, row.listId, row.name, normalizeItemName(row.name), this.resolveCategory(row.name), row.status, row.createdAt,
+        row.updatedAt, row.completedAt, row.deletedAt, row.mergedInto,
+      ],
     );
   }
 
@@ -768,11 +780,27 @@ export class AppStore {
           }
           await this.insertItemRow(db, {
             id: item.id, listId: item.listId, name, status: item.status, createdAt: clamp(item.createdAt), updatedAt, completedAt,
-            deletedAt: same ? serverNow.toISOString() : null,
+            deletedAt: same ? serverNow.toISOString() : null, mergedInto: same?.id ?? null,
           });
           await this.recordItemHistory(db, userId, item.listId, name, updatedAt);
           touched.add(item.listId);
-        } else if (!existing.deleted && Date.parse(updatedAt) > Date.parse(existing.updatedAt)) {
+        } else if (existing.deleted) {
+          // An id that merged into another item: a newer edit under it (its device never heard of the merge) goes to
+          // the surviving item; an exact replay or an older edit changes nothing.
+          const merged = await db.query<{ merged_into: string | null }>("SELECT merged_into FROM items WHERE id = $1", [item.id]);
+          const target = merged.rows[0]?.merged_into;
+          const survivor = target ? await this.syncItemRow(db, target) : null;
+          if (survivor && !survivor.deleted && Date.parse(updatedAt) > Date.parse(survivor.updatedAt)) {
+            await db.query("UPDATE items SET status = $2, completed_at = $3, name = $4, updated_at = $5 WHERE id = $1", [
+              survivor.id,
+              item.status,
+              completedAt,
+              name,
+              updatedAt,
+            ]);
+            touched.add(item.listId);
+          }
+        } else if (Date.parse(updatedAt) > Date.parse(existing.updatedAt)) {
           // Last edit wins, by edit time.
           await db.query(
             `

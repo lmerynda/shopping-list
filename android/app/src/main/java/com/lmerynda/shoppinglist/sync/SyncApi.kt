@@ -73,6 +73,9 @@ class SyncApi(private val baseUrl: String, val http: OkHttpClient = defaultClien
 
     fun session(token: String): Account = parseAccount(call("GET", "/api/session", token, null))
 
+    fun getShareSettings(token: String): List<String> =
+        call("GET", "/api/share-settings", token, null).getJSONArray("emails").strings()
+
     fun putShareSettings(token: String, emails: List<String>): List<String> {
         val answer = call("PUT", "/api/share-settings", token, JSONObject().put("emails", JSONArray(emails)))
         return answer.getJSONArray("emails").strings()

@@ -222,7 +222,7 @@ private fun DefaultSharing(emails: List<String>, rejected: Boolean, onChange: (L
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         val add = {
-            if (isPlausibleEmail(draft) && !full) {
+            if (isPlausibleEmail(draft) && !full && normalizeShareEmails(listOf(draft)).first() !in emails) {
                 onChange(normalizeShareEmails(emails + draft.trim()))
                 draft = ""
             }
@@ -236,6 +236,12 @@ private fun DefaultSharing(emails: List<String>, rejected: Boolean, onChange: (L
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done, autoCorrectEnabled = false),
             keyboardActions = KeyboardActions(onDone = { add() }),
             isError = draft.isNotBlank() && !isPlausibleEmail(draft) && !draft.trim().endsWith("@"),
+            supportingText = when {
+                draft.isNotBlank() && !isPlausibleEmail(draft) && !draft.trim().endsWith("@") ->
+                    { { Text("Enter a full email address, like ana@example.com") } }
+                normalizeShareEmails(listOf(draft)).firstOrNull() in emails -> { { Text("Already added") } }
+                else -> null
+            },
             modifier = Modifier.weight(1f).testTag("share_email"),
         )
         // The field's floating label sits above its box; the top padding centres the button on the box itself.

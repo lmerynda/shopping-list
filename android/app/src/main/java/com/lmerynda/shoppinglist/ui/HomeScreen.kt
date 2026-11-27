@@ -57,7 +57,9 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lmerynda.shoppinglist.db.ListSummary
+import com.lmerynda.shoppinglist.domain.LIST_NAME_MAX
 import com.lmerynda.shoppinglist.domain.validListName
+import com.lmerynda.shoppinglist.sync.SyncEngine
 
 @Composable
 fun HomeScreen(
@@ -129,10 +131,9 @@ fun HomeScreen(
         CreateListDialog(
             sharing = when {
                 state.accountUserId == null -> "Kept on this phone. Sign in to share lists."
-                state.shareEmails.isEmpty() -> "Only you will see it."
-                state.shareEmails.size == 1 -> "Shared with ${state.shareEmails[0]}"
-                else -> "Shared with ${state.shareEmails.size} people"
+                else -> sharedWithLabel(state.shareEmails) ?: "Only you will see it."
             },
+            shared = state.accountUserId != null && state.shareEmails.isNotEmpty(),
             onDismiss = { creating = false },
             onCreate = { name -> creating = false; onCreateList(name) },
         )
@@ -184,6 +185,7 @@ private fun AvatarButton(displayName: String?, attention: Boolean, onClick: () -
 private fun listRowDetail(list: ListSummary, shared: Boolean): String {
     val parts = buildList {
         if (shared) add("Shared by ${list.ownerName ?: "someone"}")
+        else sharedWithLabel(SyncEngine.parseEmails(list.sharedWith))?.let(::add)
         if (list.activeCount > 0) add("${list.activeCount} to buy")
         if (list.completedCount > 0) add("${list.completedCount} checked")
         if (list.activeCount == 0 && list.completedCount == 0) add("Empty")
@@ -218,7 +220,7 @@ private fun ListRow(list: ListSummary, accountUserId: Long?, onClick: () -> Unit
 }
 
 @Composable
-private fun CreateListDialog(sharing: String, onDismiss: () -> Unit, onCreate: (String) -> Unit) {
+private fun CreateListDialog(sharing: String, shared: Boolean, onDismiss: () -> Unit, onCreate: (String) -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
     val valid = validListName(name) != null
     val focus = remember { FocusRequester() }
@@ -233,6 +235,10 @@ private fun CreateListDialog(sharing: String, onDismiss: () -> Unit, onCreate: (
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("List name") },
+                isError = name.trim().length > LIST_NAME_MAX,
+                supportingText = (name.trim().length - LIST_NAME_MAX).takeIf { it > 0 }?.let { over ->
+                    { Text("Too long: shorten it by ${plural(over, "character", "characters")}.", modifier = Modifier.testTag("list_name_too_long")) }
+                },
                 placeholder = { Text("Weekend shop") },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
@@ -241,7 +247,17 @@ private fun CreateListDialog(sharing: String, onDismiss: () -> Unit, onCreate: (
                 modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("list_name"),
             )
             // Who will see it, decided now (default sharing in Settings): a privacy choice made visible.
-            Text(sharing, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("new_list_sharing"))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    if (shared) AppIcons.Group else AppIcons.Person, null, Modifier.size(18.dp),
+                    tint = if (shared) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    sharing, style = MaterialTheme.typography.bodyMedium,
+                    color = if (shared) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("new_list_sharing"),
+                )
+            }
             }
         },
         dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("cancel")) { Text("Cancel") } },
