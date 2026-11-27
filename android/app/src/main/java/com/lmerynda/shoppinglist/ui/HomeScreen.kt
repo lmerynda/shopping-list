@@ -159,6 +159,8 @@ private fun AvatarButton(displayName: String?, attention: Boolean, onClick: () -
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
+                        // Inside the 48dp target's round clip (its corner is outside it), on the avatar's rim.
+                        .padding(top = 5.dp, end = 5.dp)
                         .size(14.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.error)
