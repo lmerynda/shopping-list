@@ -7,7 +7,8 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: "./tests/setup.ts",
-    exclude: ["tests/e2e/**", "node_modules/**"],
+    // android/e2e/*.test.mjs are node:test files (npm run test:android), not vitest suites.
+    exclude: ["tests/e2e/**", "node_modules/**", "android/**"],
   },
   server: {
     host: "127.0.0.1",
