@@ -183,7 +183,9 @@ export async function clearText(id) {
   const length = control(id)?.text.length ?? 0;
   tap(id);
   await sleep(300);
-  adb('shell', 'input', 'keyevent', ...Array(length).fill(['KEYCODE_DEL', 'KEYCODE_FORWARD_DEL']).flat());
+  // Two key events per character: a 121-character field took over the usual 60 s on a loaded emulator (2026-11-28).
+  assertAppInFront(`clear ${id}`);
+  adbWithin(60000 + length * 1000, 'shell', 'input', 'keyevent', ...Array(length).fill(['KEYCODE_DEL', 'KEYCODE_FORWARD_DEL']).flat());
   await waitFor(`${id} to be empty`, ns => control(id, ns)?.text === '');
 }
 
