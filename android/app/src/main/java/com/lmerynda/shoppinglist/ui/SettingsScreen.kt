@@ -27,7 +27,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
+import com.lmerynda.shoppinglist.BuildConfig
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SegmentedButton
@@ -336,19 +338,10 @@ private fun DefaultSharing(emails: List<String>, rejected: Boolean, sessionLost:
 @Composable
 fun SignInScreen(
     state: SignInState,
-    onRequestCode: (displayName: String, email: String) -> Unit,
-    onVerify: (code: String) -> Unit,
-    onResendCode: () -> Unit,
-    onCodeEdited: () -> Unit,
-    onChangeEmail: () -> Unit,
+    onGoogle: () -> Unit,
+    onTestSignIn: (displayName: String, email: String) -> Unit,
     onBack: () -> Unit,
 ) {
-    // Saveable: leaving for the mail app and coming back (or a rotation) keeps what was typed.
-    var displayName by rememberSaveable(state.displayName) { mutableStateOf(state.displayName) }
-    var email by rememberSaveable(state.email) { mutableStateOf(state.email) }
-    // A code belongs to one request: a new request (resend, or change email and ask again) starts with an empty field.
-    var code by rememberSaveable(state.step, state.codeRequest) { mutableStateOf("") }
-    val busy = state.busy != null
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         AppTopBar(title = "Sign in", navigation = { BackButton(onBack) })
         Column(
@@ -359,115 +352,54 @@ fun SignInScreen(
                 .padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            when (state.step) {
-                SignInState.Step.REQUEST -> {
-                    Text(
-                        if (state.recoveringEmail != null) "Your sign-in expired. Sign in again to sync this phone's lists."
-                        else "Signing in keeps your lists in sync across devices and lets you share them. Everything keeps working on this phone without it.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    val ready = displayName.isNotBlank() && isPlausibleEmail(email) && !busy
-                    OutlinedTextField(
-                        value = displayName, onValueChange = { displayName = it }, label = { Text("Your name") },
-                        placeholder = { Text("Alex") }, singleLine = true, shape = RoundedCornerShape(12.dp),
-                        supportingText = { Text("Shown to people you share lists with") },
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
-                        modifier = Modifier.fillMaxWidth().testTag("display_name"),
-                    )
-                    OutlinedTextField(
-                        value = email, onValueChange = { email = it }, label = { Text("Email") },
-                        placeholder = { Text("alex@example.com") }, singleLine = true, shape = RoundedCornerShape(12.dp),
-                        // Locked to the expired account, and looking locked: readable text, no focus ring.
-                        enabled = state.recoveringEmail == null,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            disabledTextColor = MaterialTheme.colorScheme.onSurface,
-                            disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            disabledSupportingTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            disabledBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                        ),
-                        supportingText = state.recoveringEmail?.let { { Text("To use another account, sign out in Settings first.") } },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done, autoCorrectEnabled = false),
-                        keyboardActions = KeyboardActions(onDone = { if (ready) onRequestCode(displayName, email) }),
-                        modifier = Modifier.fillMaxWidth().testTag("email"),
-                    )
-                    Button(
-                        onClick = { onRequestCode(displayName, email) }, enabled = ready,
-                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp).testTag("send_code"),
-                    ) {
-                        Text(if (state.busy == SignInState.Busy.SENDING) "Sending…" else "Email me a code")
-                    }
-                    if (state.error != null) {
-                        Text(
-                            state.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("sign_in_error"),
-                        )
-                    }
-                }
-                SignInState.Step.VERIFY -> {
-                    val focus = remember { FocusRequester() }
-                    LaunchedEffect(state.codeRequest) { focus.requestFocus() }
-                    // A code the server refused is cleared, so the next try is typed fresh (the error stays until then). After
-                    // a network failure the code stays: Sign in tries it again without another trip to the email.
-                    LaunchedEffect(state.codeRefused) { if (state.codeRefused > 0) code = "" }
-                    Text("Check your email", style = MaterialTheme.typography.titleMedium)
-                    Column {
-                        Text("Enter the code sent to", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(state.email, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                            if (state.recoveringEmail == null) {
-                                TextButton(onClick = onChangeEmail, modifier = Modifier.testTag("change_email")) { Text("Change") }
-                            }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = code,
-                        // Codes are 6 letters and digits; typed lowercase is the same code. The 6th character signs in.
-                        onValueChange = { typed ->
-                            val next = typed.filter { it.isLetterOrDigit() }.uppercase().take(CODE_LENGTH)
-                            // Only a change submits: a 7th key press leaves the code as it was and must not resend it.
-                            val changed = next != code
-                            code = next
-                            if (changed) onCodeEdited()
-                            if (changed && next.length == CODE_LENGTH && !busy) onVerify(next)
-                        },
-                        label = { Text("Code from the email") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        isError = state.error != null,
-                        supportingText = state.error?.let { error ->
-                            {
-                                Text(error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("sign_in_error"))
-                            }
-                        },
-                        textStyle = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.Monospace, letterSpacing = 6.sp),
-                        // Password type: a number row and no suggestion strip (codes mix digits and letters). Shown as typed.
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Password, capitalization = KeyboardCapitalization.Characters,
-                            autoCorrectEnabled = false, imeAction = ImeAction.Done,
-                        ),
-                        keyboardActions = KeyboardActions(onDone = { if (code.length == CODE_LENGTH && !busy) onVerify(code) }),
-                        modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("code"),
-                    )
-                    if (state.devCode != null) {
-                        Text(
-                            "Development code: ${state.devCode}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.testTag("dev_code"),
-                        )
-                    }
-                    Button(
-                        onClick = { onVerify(code) }, enabled = code.length == CODE_LENGTH && !busy,
-                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp).testTag("verify"),
-                    ) {
-                        Text(if (state.busy == SignInState.Busy.VERIFYING) "Signing in…" else "Sign in")
-                    }
-                    TextButton(onClick = onResendCode, enabled = !busy, modifier = Modifier.align(Alignment.CenterHorizontally).testTag("resend_code")) {
-                        Text(if (state.busy == SignInState.Busy.SENDING) "Sending…" else "Send a new code")
-                    }
-                }
+            Text(
+                if (state.recoveringEmail != null) "Your sign-in expired. Sign in again with ${state.recoveringEmail} to sync this phone's lists. Nothing on this phone is lost."
+                else "Sign in with your Google account to keep your lists in sync across devices and share them. Lists are shared by the address it uses. Everything keeps working on this phone without it.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(
+                onClick = onGoogle, enabled = !state.busy,
+                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp).testTag("google_sign_in"),
+            ) {
+                Text(if (state.busy) "Signing in…" else "Continue with Google")
             }
+            if (state.error != null) {
+                Text(
+                    state.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("sign_in_error"),
+                )
+            }
+            if (BuildConfig.TEST_SIGN_IN) TestSignIn(state, onTestSignIn)
         }
     }
 }
 
-private const val CODE_LENGTH = 6
+/** Dev builds only: the local stack's test sign-in, for the emulator (no Google account) and the e2e. */
+@Composable
+private fun TestSignIn(state: SignInState, onTestSignIn: (displayName: String, email: String) -> Unit) {
+    var displayName by rememberSaveable(state.displayName) { mutableStateOf(state.displayName) }
+    var email by rememberSaveable(state.email) { mutableStateOf(state.email) }
+    val ready = displayName.isNotBlank() && isPlausibleEmail(email) && !state.busy
+    HorizontalDivider(Modifier.padding(top = 8.dp))
+    Text("Local stack: sign in for testing", style = MaterialTheme.typography.titleSmall)
+    OutlinedTextField(
+        value = displayName, onValueChange = { displayName = it }, label = { Text("Your name") },
+        singleLine = true, shape = RoundedCornerShape(12.dp),
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
+        modifier = Modifier.fillMaxWidth().testTag("display_name"),
+    )
+    OutlinedTextField(
+        value = email, onValueChange = { email = it }, label = { Text("Email") },
+        singleLine = true, shape = RoundedCornerShape(12.dp),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done, autoCorrectEnabled = false),
+        keyboardActions = KeyboardActions(onDone = { if (ready) onTestSignIn(displayName, email) }),
+        modifier = Modifier.fillMaxWidth().testTag("email"),
+    )
+    OutlinedButton(
+        onClick = { onTestSignIn(displayName, email) }, enabled = ready,
+        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp).testTag("test_sign_in"),
+    ) {
+        Text("Sign in for testing")
+    }
+}

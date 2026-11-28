@@ -29,10 +29,10 @@ describe("sync", () => {
     pool = await freshDatabase("sync_test");
     store = new AppStore({ db: pool });
     await store.initialize();
-    owner = (await store.devLogin("owner@example.com", "Owner")).session.user.id;
+    owner = (await store.signIn("owner@example.com", "Owner")).session.user.id;
     await store.updateDefaultShareEmails(owner, ["wife@example.com"]);
-    wife = (await store.devLogin("wife@example.com", "Wife")).session.user.id;
-    stranger = (await store.devLogin("stranger@example.com", "Stranger")).session.user.id;
+    wife = (await store.signIn("wife@example.com", "Wife")).session.user.id;
+    stranger = (await store.signIn("stranger@example.com", "Stranger")).session.user.id;
   });
 
   afterEach(async () => {

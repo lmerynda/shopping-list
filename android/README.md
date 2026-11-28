@@ -50,7 +50,7 @@ The emulator registers with every adb server on the PC. Another project's harnes
 - Device guard: `node --test android/e2e/device.test.mjs`. A physical phone is refused unless `ON_PHONE=1`.
 - Local-only e2e, with no server: `ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/local.mjs`
 - Sync e2e: start the local stack first (`npm run db:up`, then `npm run dev:server`), then run `ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/sync.mjs`. It checks:
-  - local lists upload at sign-in, through the real email-code flow;
+  - local lists upload at sign-in, through the dev app's test sign-in (Google needs an account on the device, so it is checked by hand on the phone);
   - default sharing set on the device works;
   - a partner's API edit shows up live (about 2 s, including uiautomator polling);
   - offline edits survive a force-stop and sync later;

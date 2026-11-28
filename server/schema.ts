@@ -1,13 +1,12 @@
 import { z } from "zod";
 
-export const requestCodeSchema = z.object({
-  email: z.string().email(),
-  displayName: z.string().trim().min(1).max(80).optional(),
+export const googleSignInSchema = z.object({
+  idToken: z.string().min(1).max(8192),
 });
 
-export const verifyCodeSchema = z.object({
+export const testSignInSchema = z.object({
   email: z.string().email(),
-  code: z.string().trim().min(6).max(12),
+  displayName: z.string().trim().min(1).max(80).optional(),
 });
 
 export const createListSchema = z.object({

@@ -10,7 +10,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {
-  adb, enterCode, installApp, adbPath, clearText, control, controls, dropApiTunnel, launch, nodes, pkg, record, screenText, shot, sleep, tap, typeText, waitFor,
+  adb, installApp, adbPath, clearText, control, controls, dropApiTunnel, launch, nodes, pkg, record, screenText, shot, sleep, tap, typeText, waitFor,
   waitForControl, waitForGone,
 } from './device.mjs';
 
@@ -109,42 +109,23 @@ tap('cancel');
 await waitForGone('list_name');
 assert.ok(screenText().includes('No lists yet'), 'cancel creates nothing');
 
-step('sign-in errors: an implausible email, then a wrong code, then change email');
+step('sign-in: Google first, the test sign-in waits for a plausible email');
 tap('settings');
 await waitForControl('sign_in');
 assert.equal(textOf('account_name'), 'Not signed in');
 tap('sign_in');
+let ns = await waitForControl('google_sign_in');
+assert.ok(texts(ns).includes('Continue with Google'), 'Google is the way to sign in');
 await typeText('display_name', 'Me');
 await typeText('email', 'not-an-email');
-assert.equal(control('send_code').enabled, false, 'send_code waits for a plausible email');
+assert.equal(control('test_sign_in').enabled, false, 'test sign-in waits for a plausible email');
 await clearText('email');
 await typeText('email', meEmail);
-tap('send_code');
-let ns = await waitFor('the development code', n => /Development code: \w+/.test(textOf('dev_code', n)));
-const code = textOf('dev_code', ns).replace('Development code: ', '');
-assert.ok(texts(ns).includes('Enter the code sent to') && texts(ns).includes(meEmail), 'says where the code went');
-await typeText('code', 'ZZZ');
-assert.equal(control('verify').enabled, false, 'an incomplete code is not sent');
-await enterCode('ZZZ'); // the 6th character submits
-ns = await waitForControl('sign_in_error');
-assert.equal(textOf('sign_in_error', ns), "That code didn't work. Check it and try again.");
-shot('members-01-wrong-code');
-tap('resend_code');
-ns = await waitFor('a new code by resend', n => textOf('dev_code', n) !== `Development code: ${code}` && /Development code: \w+/.test(textOf('dev_code', n)));
-assert.equal(textOf('code', ns), '', 'a resent code starts with an empty field');
-assert.equal(control('sign_in_error', ns), undefined, 'and clears the error');
-tap('change_email');
-await waitFor('back on the email step', n => textOf('email', n) === meEmail && !!control('send_code', n));
-tap('send_code');
-ns = await waitFor('a fresh code', n => /Development code: \w+/.test(textOf('dev_code', n)));
-assert.equal(textOf('code', ns), '', 'the wrong code from the first request is gone');
-assert.equal(control('sign_in_error', ns), undefined, 'and so is its error');
-shot('members-01b-fresh-code-empty');
-await enterCode(textOf('dev_code', ns).replace('Development code: ', ''));
+shot('members-01-sign-in');
+adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER'); // the email field's Done action signs in; the keyboard can cover the button
 // A new account gets the server's starter list "Groceries"; being the only list, it opens by itself.
 await waitFor('the starter list', n => textOf('title', n) === 'Groceries' && !!control('add_item_field', n), 15000);
 await goHome();
-assert.notEqual(code, '', 'a code was shown');
 const me = await call('/api/test/login', {method: 'POST', body: {email: meEmail}});
 
 step('settings: account name, share email validation, duplicates and mixed case, removal');
@@ -299,7 +280,7 @@ await waitFor('sign-in screen', n => textOf('title', n) === 'Sign in' && !!contr
 await sleep(2500);
 ns = nodes();
 assert.equal(textOf('title', ns), 'Sign in', 'still on the sign-in screen');
-assert.ok(control('send_code', ns), 'at the email step, not the code step');
+assert.ok(control('google_sign_in', ns) && control('google_sign_in', ns).enabled, 'ready to sign in, not busy');
 tap('back');
 await waitForControl('sign_in');
 await goHome();

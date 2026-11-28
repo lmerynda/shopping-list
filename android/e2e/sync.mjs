@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {adb, enterCode, installApp, control, dropApiTunnel, launch, nodes, pkg, shot, sleep, tap, typeText, waitFor, waitForControl, waitForGone} from './device.mjs';
+import {adb, clearText, installApp, screenText, control, dropApiTunnel, launch, nodes, pkg, shot, sleep, tap, typeText, waitFor, waitForControl, waitForGone} from './device.mjs';
 
 const API = 'http://127.0.0.1:4000';
 const step = label => console.log(`- ${label}`);
@@ -90,7 +90,7 @@ await waitFor('Weekend opened', ns => textOf('title', ns) === 'Weekend');
 await addItem('Milk');
 await addItem('Bananas');
 
-step('sign in through the email-code flow; the local list uploads');
+step('sign in with the dev build test sign-in; the local list uploads');
 online();
 await home();
 tap('settings');
@@ -98,11 +98,8 @@ await waitForControl('sign_in');
 tap('sign_in');
 await typeText('display_name', 'Owner');
 await typeText('email', ownerEmail);
-tap('send_code');
-const codeNodes = await waitFor('the development code', ns => /Development code: \w+/.test(textOf('dev_code', ns)));
-const code = textOf('dev_code', codeNodes).replace('Development code: ', '');
-shot('sync-01-code');
-await enterCode(code); // the 6th character signs in
+shot('sync-01-sign-in');
+adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER'); // the email field's Done action signs in; the keyboard can cover the button
 await waitFor('home after sign-in', ns => textOf('title', ns) === 'Groceries' || textOf('title', ns) === 'Weekend', 15000);
 const owner = await call('/api/test/login', {method: 'POST', body: {email: ownerEmail}});
 const weekend = await serverEventually('Weekend with 2 items', async () => {
@@ -228,10 +225,16 @@ shot('sync-06-session-lost');
 tap('sign_in');
 // Recovery is for the same account: another one would replace this phone's data, the unsynced Bread included.
 await waitFor('email prefilled', ns => textOf('email', ns) === ownerEmail);
-tap('send_code');
-const again = await waitFor('the development code', ns => /Development code: \w+/.test(textOf('dev_code', ns)));
-assert.equal(control('change_email', again), undefined, 'no switching accounts while recovering');
-await enterCode(textOf('dev_code', again).replace('Development code: ', ''));
+assert.ok(screenText().includes(`Sign in again with ${ownerEmail}`), 'names the account to sign in with');
+await clearText('email');
+await typeText('email', `someone.else${Date.now()}@example.com`);
+adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER'); // the email field's Done action signs in; the keyboard can cover the button
+const refused = await waitForControl('sign_in_error');
+assert.equal(textOf('sign_in_error', refused), `This phone's lists belong to ${ownerEmail}. Choose that account, or sign out in Settings to switch.`);
+shot('sync-06b-other-account-refused');
+await clearText('email');
+await typeText('email', ownerEmail);
+adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER'); // the email field's Done action signs in; the keyboard can cover the button
 await waitForControl('new_list', 15000);
 const ownerAgain = await call('/api/test/login', {method: 'POST', body: {email: ownerEmail}});
 await serverEventually('Bread after signing in again', async () => {

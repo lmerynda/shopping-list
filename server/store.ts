@@ -6,7 +6,8 @@ import type { ItemSuggestion, SessionPayload, ShoppingListState, ShoppingListSum
 import { runMigrations } from "./migrate.js";
 import type { SyncPush } from "./schema.js";
 
-export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// Each use extends a session, so anyone who opens the app within a year never signs in again.
+export const SESSION_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 
 type Queryable = Pick<pg.PoolClient, "query">;
 
@@ -157,10 +158,6 @@ function now(): string {
   return new Date().toISOString();
 }
 
-function createCode(length = 8): string {
-  return randomBytes(length).toString("hex").slice(0, length).toUpperCase();
-}
-
 function toIsoString(value: string | Date | null): string | null {
   if (value === null) {
     return null;
@@ -227,65 +224,15 @@ export class AppStore {
 
   async resetForTests() {
     await this.db.query(
-      "TRUNCATE TABLE sessions, list_item_history, user_item_history, items, list_shares, default_shares, shopping_lists, magic_codes, users RESTART IDENTITY CASCADE",
+      "TRUNCATE TABLE sessions, list_item_history, user_item_history, items, list_shares, default_shares, shopping_lists, users RESTART IDENTITY CASCADE",
     );
   }
 
-  async requestMagicCode(email: string, displayName?: string) {
-    const normalizedEmail = normalizeEmail(email);
-    const existingUser = await this.db.query<{ id: number }>("SELECT id FROM users WHERE email = $1", [normalizedEmail]);
-    if (existingUser.rows.length === 0 && displayName) {
-      const userResult = await this.db.query<{ id: number }>(
-        "INSERT INTO users (email, display_name, created_at) VALUES ($1, $2, $3) RETURNING id",
-        [normalizedEmail, displayName.trim(), now()],
-      );
-      await this.ensureDefaultList(userResult.rows[0].id);
-    }
-
-    const code = createCode(6);
-    await this.db.query("INSERT INTO magic_codes (email, code, created_at) VALUES ($1, $2, $3)", [
-      normalizedEmail,
-      code,
-      now(),
-    ]);
-    return code;
-  }
-
-  async verifyMagicCode(email: string, code: string): Promise<{ token: string; session: SessionPayload } | null> {
-    const normalizedEmail = normalizeEmail(email);
-    const latest = await this.db.query<{ code: string }>(
-      "SELECT code FROM magic_codes WHERE email = $1 ORDER BY id DESC LIMIT 1",
-      [normalizedEmail],
-    );
-
-    if (latest.rows[0]?.code !== code) {
-      return null;
-    }
-
-    let userResult = await this.db.query<UserRecord>(
-      "SELECT id, email, display_name AS displayName FROM users WHERE email = $1",
-      [normalizedEmail],
-    );
-
-    if (userResult.rows.length === 0) {
-      const name = normalizedEmail.split("@")[0];
-      userResult = await this.db.query<UserRecord>(
-        "INSERT INTO users (email, display_name, created_at) VALUES ($1, $2, $3) RETURNING id, email, display_name AS displayName",
-        [normalizedEmail, name, now()],
-      );
-      await this.ensureDefaultList(userResult.rows[0].id);
-    }
-
-    const user = mapUser(userResult.rows[0]);
-    const token = await this.createSession(user.id);
-
-    return {
-      token,
-      session: await this.getSessionPayload(user.id),
-    };
-  }
-
-  async devLogin(email: string, displayName?: string): Promise<{ token: string; session: SessionPayload }> {
+  /**
+   * Signs in [email] (verified by Google, or by a test route): creates the account with its default list the first
+   * time, and takes [displayName] as the account's name when one is given.
+   */
+  async signIn(email: string, displayName?: string | null): Promise<{ token: string; session: SessionPayload }> {
     const normalizedEmail = normalizeEmail(email);
 
     let userResult = await this.db.query<UserRecord>(
@@ -301,7 +248,6 @@ export class AppStore {
       );
       await this.ensureDefaultList(userResult.rows[0].id);
     } else if (displayName && displayName.trim()) {
-      // Optionally update display name if provided on subsequent dev logins
       await this.db.query(
         "UPDATE users SET display_name = $1 WHERE email = $2 AND display_name <> $1",
         [displayName.trim(), normalizedEmail],

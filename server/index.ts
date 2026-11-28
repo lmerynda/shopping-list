@@ -2,17 +2,17 @@ import express from "express";
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import { config } from "./config.js";
-import { isMailEnabled, sendLoginCodeEmail } from "./mailer.js";
+import { verifyGoogleIdToken } from "./google.js";
 import { AppStore } from "./store.js";
 import {
   addItemSchema,
   createListSchema,
-  requestCodeSchema,
+  googleSignInSchema,
   shareSettingsSchema,
   syncChangesQuerySchema,
   syncPushSchema,
   updateItemSchema,
-  verifyCodeSchema,
+  testSignInSchema,
 } from "./schema.js";
 
 const app = express();
@@ -140,7 +140,7 @@ app.get("/health", (_req, res) => {
 });
 
 app.post("/api/test/reset", (_req, res) => {
-  if (process.env.NODE_ENV !== "test") {
+  if (!config.testRoutes || process.env.NODE_ENV !== "test") {
     res.status(404).end();
     return;
   }
@@ -153,62 +153,34 @@ app.post("/api/test/reset", (_req, res) => {
     });
 });
 
-app.post("/api/auth/request-code", async (req, res) => {
-  const parsed = requestCodeSchema.safeParse(req.body);
+app.post("/api/auth/google", async (req, res) => {
+  const parsed = googleSignInSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
-
-  const code = await store.requestMagicCode(parsed.data.email, parsed.data.displayName);
-  let emailed = false;
+  let identity;
   try {
-    emailed = await sendLoginCodeEmail({ email: parsed.data.email, code });
+    identity = await verifyGoogleIdToken(parsed.data.idToken);
   } catch (error) {
-    console.error("Failed to send login code email", error);
-    res.status(502).json({ error: "Code created, but email delivery failed" });
+    console.warn("Refused a Google sign-in", error instanceof Error ? error.message : error);
+    res.status(401).json({ error: "Google sign-in failed" });
     return;
   }
-
-  if (!emailed && process.env.NODE_ENV === "production") {
-    res.status(503).json({ error: "Email delivery is not configured" });
-    return;
-  }
-
-  res.json({
-    ok: true,
-    emailed,
-    mailConfigured: isMailEnabled(),
-    devCode: process.env.NODE_ENV !== "production" ? code : undefined,
-  });
-});
-
-app.post("/api/auth/verify", async (req, res) => {
-  const parsed = verifyCodeSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.flatten() });
-    return;
-  }
-
-  const session = await store.verifyMagicCode(parsed.data.email, parsed.data.code);
-  if (!session) {
-    res.status(400).json({ error: "Invalid code" });
-    return;
-  }
-  res.json(session);
+  res.json(await store.signIn(identity.email, identity.name));
 });
 
 app.post("/api/test/login", async (req, res) => {
-  if (config.nodeEnv === "production") {
+  if (!config.testRoutes) {
     res.status(404).end();
     return;
   }
-  const parsed = requestCodeSchema.safeParse(req.body);
+  const parsed = testSignInSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
-  const result = await store.devLogin(parsed.data.email, parsed.data.displayName);
+  const result = await store.signIn(parsed.data.email, parsed.data.displayName);
   res.json(result);
 });
 

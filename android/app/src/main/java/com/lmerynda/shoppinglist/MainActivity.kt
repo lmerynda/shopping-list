@@ -42,7 +42,12 @@ import com.lmerynda.shoppinglist.ui.ListViewModel
 import com.lmerynda.shoppinglist.ui.Screen
 import com.lmerynda.shoppinglist.ui.SettingsScreen
 import com.lmerynda.shoppinglist.ui.SettingsViewModel
+import com.lmerynda.shoppinglist.ui.GoogleResult
 import com.lmerynda.shoppinglist.ui.SignInScreen
+import com.lmerynda.shoppinglist.ui.requestGoogleIdToken
+import androidx.activity.compose.LocalActivity
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import com.lmerynda.shoppinglist.ui.SignInViewModel
 import com.lmerynda.shoppinglist.ui.exposeTestTags
 
@@ -192,13 +197,21 @@ private fun ScreenContent(screen: Screen, app: AppViewModel, repository: Reposit
             val visit = rememberSaveable { java.util.UUID.randomUUID().toString() }
             LaunchedEffect(visit) { vm.start(visit) }
             val state by vm.state.collectAsStateWithLifecycle()
+            val activity = LocalActivity.current
+            val scope = rememberCoroutineScope()
             SignInScreen(
                 state = state,
-                onRequestCode = vm::requestCode,
-                onVerify = { code -> vm.verify(code) { app.home() } },
-                onResendCode = { vm.resendCode() },
-                onCodeEdited = { vm.clearError() },
-                onChangeEmail = vm::changeEmail,
+                onGoogle = {
+                    if (activity != null && vm.googleStarted()) {
+                        scope.launch {
+                            when (val result = requestGoogleIdToken(activity)) {
+                                is GoogleResult.Token -> vm.googleSignIn(result.idToken) { app.home() }
+                                is GoogleResult.Failed -> vm.googleEnded(result.message)
+                            }
+                        }
+                    }
+                },
+                onTestSignIn = { name, email -> vm.testSignIn(name, email) { app.home() } },
                 onBack = { app.back() },
             )
         }

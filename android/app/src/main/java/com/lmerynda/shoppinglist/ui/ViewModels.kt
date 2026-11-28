@@ -14,6 +14,7 @@ import com.lmerynda.shoppinglist.domain.rankSuggestions
 import com.lmerynda.shoppinglist.domain.sortCategories
 import com.lmerynda.shoppinglist.sync.HttpError
 import com.lmerynda.shoppinglist.sync.SyncApi
+import com.lmerynda.shoppinglist.sync.SignedIn
 import com.lmerynda.shoppinglist.sync.SyncEngine
 import kotlinx.coroutines.Dispatchers
 import android.os.SystemClock
@@ -238,28 +239,20 @@ class SettingsViewModel(private val repository: Repository, private val sync: Sy
 }
 
 data class SignInState(
-    val step: Step = Step.REQUEST,
     val email: String = "",
     val displayName: String = "",
-    val devCode: String? = null,
-    val busy: Busy? = null,
+    val busy: Boolean = false,
     val error: String? = null,
-    /** Bumped by each new code, so the code field starts empty for it. */
-    val codeRequest: Int = 0,
     /**
      * Set after a lost session: signing in again must be the same account. Another account would replace this phone's
      * data, unsynced edits included, which only an explicit sign-out (with its warning) may do.
      */
     val recoveringEmail: String? = null,
-    /** Bumped each time the server refuses a code: that code is cleared; after a network failure it stays, to retry. */
-    val codeRefused: Int = 0,
-) {
-    enum class Step { REQUEST, VERIFY }
-    enum class Busy { SENDING, VERIFYING }
-}
+)
 
 /**
- * Email-code sign-in, the PWA's flow: request a code, then verify it. Signing in turns on sync.
+ * Sign-in with Google (the screen gets the ID token from Credential Manager; this checks it with the server), and in
+ * dev builds the local stack's test sign-in. Signing in turns on sync.
  * The view model outlives a visit to the screen, so [start] begins each visit afresh, once (a rotation keeps the
  * visit), and a success is handed to the caller once rather than kept as state: a kept "signed in" flag sent the next
  * visit straight back home.
@@ -268,7 +261,7 @@ class SignInViewModel(private val api: SyncApi, private val sync: SyncEngine, pr
     val state = MutableStateFlow(SignInState())
     private var visit: String? = null
 
-    /** A new visit: the request step, offering the last account again (the only choice after a lost session). */
+    /** A new visit, offering the last account again (the only choice after a lost session). */
     fun start(visit: String) {
         if (visit == this.visit) return
         this.visit = visit
@@ -281,46 +274,44 @@ class SignInViewModel(private val api: SyncApi, private val sync: SyncEngine, pr
         }
     }
 
-    fun requestCode(displayName: String, email: String) = run(SignInState.Busy.SENDING) {
-        val code = api.requestCode(email.trim(), displayName.trim())
-        state.value = state.value.copy(
-            step = SignInState.Step.VERIFY, email = email.trim(), displayName = displayName.trim(), devCode = code,
-            codeRequest = state.value.codeRequest + 1,
-        )
+    /** Google is being asked (its account sheet is up): the button shows it, and a second tap does nothing. */
+    fun googleStarted(): Boolean {
+        if (state.value.busy) return false
+        state.value = state.value.copy(busy = true, error = null)
+        return true
     }
 
-    /** A new code to the same address. */
-    fun resendCode() = requestCode(state.value.displayName, state.value.email)
-
-    fun verify(code: String, onSignedIn: () -> Unit) = run(SignInState.Busy.VERIFYING, onSuccess = onSignedIn) {
-        sync.signIn(api.verify(state.value.email, code.trim()))
+    /** Google gave no token: [message] says why, or null when the shopper closed the sheet. */
+    fun googleEnded(message: String?) {
+        state.value = state.value.copy(busy = false, error = message)
     }
 
-    /** Editing the code clears the last error. */
-    fun clearError() {
-        if (state.value.error != null) state.value = state.value.copy(error = null)
+    fun googleSignIn(idToken: String, onSignedIn: () -> Unit) = finish(onSignedIn) { api.googleSignIn(idToken) }
+
+    fun testSignIn(displayName: String, email: String, onSignedIn: () -> Unit) {
+        if (state.value.busy) return
+        state.value = state.value.copy(busy = true, error = null)
+        finish(onSignedIn) { api.testSignIn(email.trim(), displayName.trim()) }
     }
 
-    fun changeEmail() {
-        state.value = state.value.copy(step = SignInState.Step.REQUEST, devCode = null, error = null)
-    }
-
-    private fun run(busy: SignInState.Busy, onSuccess: () -> Unit = {}, block: suspend () -> Unit) {
-        if (state.value.busy != null) return
-        state.value = state.value.copy(busy = busy, error = null)
+    private fun finish(onSignedIn: () -> Unit, signIn: suspend () -> SignedIn) {
         viewModelScope.launch {
-            var refused = false
             val error = try {
-                withContext(Dispatchers.IO) { block() }
-                null
+                val signedIn = withContext(Dispatchers.IO) { signIn() }
+                val recovering = state.value.recoveringEmail
+                if (recovering != null && !signedIn.account.email.equals(recovering, ignoreCase = true)) {
+                    "This phone's lists belong to $recovering. Choose that account, or sign out in Settings to switch."
+                } else {
+                    withContext(Dispatchers.IO) { sync.signIn(signedIn) }
+                    null
+                }
             } catch (failure: HttpError) {
-                refused = failure.message == "Invalid code"
-                if (refused) "That code didn't work. Check it and try again." else failure.message
+                if (failure.status == 401) "Google didn't confirm that account. Try again." else failure.message
             } catch (failure: IOException) {
-                "Can't reach the server. Check your connection and tap Sign in again."
+                "Can't reach the server. Check your connection and try again."
             }
-            state.value = state.value.copy(busy = null, error = error, codeRefused = state.value.codeRefused + if (refused) 1 else 0)
-            if (error == null) onSuccess()
+            state.value = state.value.copy(busy = false, error = error)
+            if (error == null) onSignedIn()
         }
     }
 }

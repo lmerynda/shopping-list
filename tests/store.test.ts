@@ -23,8 +23,7 @@ describe("AppStore", () => {
   });
 
   test("creates a default list on sign in", async () => {
-    const code = await store.requestMagicCode("owner@example.com", "Owner");
-    const session = await store.verifyMagicCode("owner@example.com", code);
+    const session = await store.signIn("owner@example.com", "Owner");
     const summaries = await store.getListSummaries(session!.session.user.id);
 
     expect(summaries).toMatchObject([
@@ -38,8 +37,7 @@ describe("AppStore", () => {
   });
 
   test("extends valid sessions when they are used", async () => {
-    const code = await store.requestMagicCode("owner@example.com", "Owner");
-    const session = await store.verifyMagicCode("owner@example.com", code);
+    const session = await store.signIn("owner@example.com", "Owner");
     const token = session!.token;
     await pool.query("UPDATE sessions SET expires_at = now() + interval '1 second'");
 
@@ -49,8 +47,7 @@ describe("AppStore", () => {
   });
 
   test("rejects and removes expired sessions", async () => {
-    const code = await store.requestMagicCode("owner@example.com", "Owner");
-    const session = await store.verifyMagicCode("owner@example.com", code);
+    const session = await store.signIn("owner@example.com", "Owner");
     await pool.query("UPDATE sessions SET expires_at = now() - interval '1 second'");
 
     expect(await store.getUserIdFromToken(session!.token)).toBeNull();
@@ -58,7 +55,7 @@ describe("AppStore", () => {
   });
 
   test("sessions survive a server restart and store only a hash of the token", async () => {
-    const session = await store.devLogin("owner@example.com", "Owner");
+    const session = await store.signIn("owner@example.com", "Owner");
     const restarted = new AppStore({ db: pool });
 
     expect(await restarted.getUserIdFromToken(session.token)).toBe(session.session.user.id);
@@ -70,8 +67,7 @@ describe("AppStore", () => {
   });
 
   test("adds items to a specific list", async () => {
-    const code = await store.requestMagicCode("owner@example.com", "Owner");
-    const session = await store.verifyMagicCode("owner@example.com", code);
+    const session = await store.signIn("owner@example.com", "Owner");
     const groceries = (await store.getListSummaries(session!.session.user.id))[0];
     const hardwareId = await store.createList(session!.session.user.id, randomUUID(), "Hardware");
 
@@ -84,13 +80,11 @@ describe("AppStore", () => {
   });
 
   test("lets owners delete lists", async () => {
-    const code = await store.requestMagicCode("owner@example.com", "Owner");
-    const session = await store.verifyMagicCode("owner@example.com", code);
+    const session = await store.signIn("owner@example.com", "Owner");
     const groceries = (await store.getListSummaries(session!.session.user.id))[0];
 
     await store.deleteList(session!.session.user.id, groceries.id);
-    const nextCode = await store.requestMagicCode("owner@example.com", "Owner");
-    await store.verifyMagicCode("owner@example.com", nextCode);
+    await store.signIn("owner@example.com", "Owner");
 
     expect(await store.getListSummaries(session!.session.user.id)).toHaveLength(0);
   });
@@ -98,7 +92,7 @@ describe("AppStore", () => {
   test("survives Postgres dropping its idle connections and keeps working", async () => {
     const owned = new AppStore({ connectionString: "postgresql://shopping:shopping@127.0.0.1:54329/store_test" });
     try {
-      const session = await owned.devLogin("owner@example.com", "Owner");
+      const session = await owned.signIn("owner@example.com", "Owner");
       // Kill every other connection to this database, like a Postgres restart does to idle clients.
       await pool.query(
         "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'store_test' AND pid <> pg_backend_pid()",
@@ -111,7 +105,7 @@ describe("AppStore", () => {
   });
 
   test("deleting a list leaves a tombstone and refuses further writes to it", async () => {
-    const session = await store.devLogin("owner@example.com", "Owner");
+    const session = await store.signIn("owner@example.com", "Owner");
     const userId = session.session.user.id;
     const listId = await store.createList(userId, randomUUID(), "Party");
     const itemId = await store.addListItem(userId, listId, randomUUID(), "Chips");
@@ -128,17 +122,17 @@ describe("AppStore", () => {
   });
 
   test("only the owner can delete a list", async () => {
-    const owner = await store.devLogin("owner@example.com", "Owner");
+    const owner = await store.signIn("owner@example.com", "Owner");
     await store.updateDefaultShareEmails(owner.session.user.id, ["wife@example.com"]);
     const listId = await store.createList(owner.session.user.id, randomUUID(), "Shared");
-    const wife = await store.devLogin("wife@example.com", "Wife");
+    const wife = await store.signIn("wife@example.com", "Wife");
 
     await expect(store.deleteList(wife.session.user.id, listId)).rejects.toThrow(/forbidden/i);
     expect((await store.getListState(owner.session.user.id, listId)).list.name).toBe("Shared");
   });
 
   test("creating a list or item twice with the same id keeps one row", async () => {
-    const session = await store.devLogin("owner@example.com", "Owner");
+    const session = await store.signIn("owner@example.com", "Owner");
     const userId = session.session.user.id;
     const listId = randomUUID();
     const itemId = randomUUID();
@@ -156,7 +150,7 @@ describe("AppStore", () => {
   });
 
   test("adding a name that is checked on the list puts that item back instead of adding a second", async () => {
-    const userId = (await store.devLogin("owner@example.com", "Owner")).session.user.id;
+    const userId = (await store.signIn("owner@example.com", "Owner")).session.user.id;
     const listId = randomUUID();
     await store.createList(userId, listId, "Weekend");
     const milk = await store.addListItem(userId, listId, randomUUID(), "Milk");
@@ -170,7 +164,7 @@ describe("AppStore", () => {
   });
 
   test("a retried add that put a checked item back does not put it back again after a later check", async () => {
-    const userId = (await store.devLogin("owner@example.com", "Owner")).session.user.id;
+    const userId = (await store.signIn("owner@example.com", "Owner")).session.user.id;
     const listId = randomUUID();
     await store.createList(userId, listId, "Weekend");
     const milk = await store.addListItem(userId, listId, randomUUID(), "Milk");
@@ -195,13 +189,11 @@ describe("AppStore", () => {
   });
 
   test("shares new lists with default share emails", async () => {
-    const ownerCode = await store.requestMagicCode("owner@example.com", "Owner");
-    const ownerSession = await store.verifyMagicCode("owner@example.com", ownerCode);
+    const ownerSession = await store.signIn("owner@example.com", "Owner");
     await store.updateDefaultShareEmails(ownerSession!.session.user.id, ["wife@example.com"]);
     const sharedListId = await store.createList(ownerSession!.session.user.id, randomUUID(), "Hardware");
 
-    const memberCode = await store.requestMagicCode("wife@example.com", "Wife");
-    const memberSession = await store.verifyMagicCode("wife@example.com", memberCode);
+    const memberSession = await store.signIn("wife@example.com", "Wife");
     const summaries = await store.getListSummaries(memberSession!.session.user.id);
 
     expect(summaries).toEqual(
@@ -217,8 +209,7 @@ describe("AppStore", () => {
   });
 
   test("records item history and returns merged suggestions", async () => {
-    const ownerCode = await store.requestMagicCode("owner@example.com", "Owner");
-    const ownerSession = await store.verifyMagicCode("owner@example.com", ownerCode);
+    const ownerSession = await store.signIn("owner@example.com", "Owner");
     const groceries = (await store.getListSummaries(ownerSession!.session.user.id))[0];
 
     await store.addListItem(ownerSession!.session.user.id, groceries.id, randomUUID(), "Milk");
@@ -238,8 +229,7 @@ describe("AppStore", () => {
   });
 
   test("does not duplicate an already active list item", async () => {
-    const ownerCode = await store.requestMagicCode("owner@example.com", "Owner");
-    const ownerSession = await store.verifyMagicCode("owner@example.com", ownerCode);
+    const ownerSession = await store.signIn("owner@example.com", "Owner");
     const groceries = (await store.getListSummaries(ownerSession!.session.user.id))[0];
 
     await store.addListItem(ownerSession!.session.user.id, groceries.id, randomUUID(), "Milk");
@@ -251,12 +241,10 @@ describe("AppStore", () => {
   });
 
   test("requires list access for suggestions", async () => {
-    const ownerCode = await store.requestMagicCode("owner@example.com", "Owner");
-    const ownerSession = await store.verifyMagicCode("owner@example.com", ownerCode);
+    const ownerSession = await store.signIn("owner@example.com", "Owner");
     const groceries = (await store.getListSummaries(ownerSession!.session.user.id))[0];
 
-    const otherCode = await store.requestMagicCode("other@example.com", "Other");
-    const otherSession = await store.verifyMagicCode("other@example.com", otherCode);
+    const otherSession = await store.signIn("other@example.com", "Other");
 
     await expect(store.getItemSuggestions(otherSession!.session.user.id, groceries.id, "")).rejects.toThrow(/forbidden/i);
   });
@@ -291,7 +279,7 @@ describe("AppStore", () => {
 
   test("runMigrations creates all expected relations used by the app", async () => {
     for (const relation of [
-      "users", "magic_codes", "shopping_lists", "list_shares", "items",
+      "users", "shopping_lists", "list_shares", "items",
       "user_item_history", "list_item_history", "default_shares", "schema_migrations",
     ]) {
       await expect(pool.query(`SELECT 1 FROM ${relation} LIMIT 0`)).resolves.toBeDefined();

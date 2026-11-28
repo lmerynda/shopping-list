@@ -1,12 +1,12 @@
 # Shopping list
 
-Shared shopping lists: live sync between members, hidden completed items with quick re-add, email-code sign-in, default sharing for new lists.
+Shared shopping lists: live sync between members, hidden completed items with quick re-add, Sign in with Google, default sharing for new lists.
 
 ## What exists
 
 - **Web app (PWA):** React 19 + Vite in `src/` (one screen tree in `src/App.tsx`), service worker and manifest in `public/`.
 - **Backend:** Express 5 + `ws` + Postgres in `server/` (`index.ts` routes, `store.ts` queries, SQL migrations in `server/migrations/`). Deployed on Railway (`railway.json`); the frontend deploys separately (`VITE_API_URL`).
-- **API:** REST under `/api` with a bearer session token (`/api/auth/request-code`, `/api/auth/verify`, `/api/lists`, `/api/lists/:id/items`, `/api/items/:id`, `/api/share-settings`, `/api/session`), the app's sync API (`POST /api/sync/push`, `GET /api/sync/changes?since=&limit=`; protocol in `docs/native-app-plan.md`), and live updates on `/ws?token=&listId=` (one list, the PWA) or `/ws?token=` (every list of the account, the app). List and item ids are client-generated UUIDs. `/api/test/*` routes exist for tests only. `node scripts/sync-smoke.mjs` exercises sync against a running local server.
+- **API:** REST under `/api` with a bearer session token (`/api/auth/google` takes a Google ID token, `/api/lists`, `/api/lists/:id/items`, `/api/items/:id`, `/api/share-settings`, `/api/session`), the app's sync API (`POST /api/sync/push`, `GET /api/sync/changes?since=&limit=`; protocol in `docs/native-app-plan.md`), and live updates on `/ws?token=&listId=` (one list, the PWA) or `/ws?token=` (every list of the account, the app). List and item ids are client-generated UUIDs. `/api/test/*` routes exist only when the server starts with `--test-routes` (`npm run dev:server` and the test stacks pass it; production never does). Google sign-in: one web client id (`src/lib/googleClient.ts`, shared by the PWA, the server and the Android app) and an Android client per app (package + signing SHA-1) in the Google Cloud project `groceries-516108`, Google Auth Platform. It is in Testing mode: only the test users listed under Audience can sign in (up to 100); publishing needs a home page and a privacy policy page. The dev app and the local PWA also offer a test sign-in through `/api/test/login`. `node scripts/sync-smoke.mjs` exercises sync against a running local server.
 - **Native Android app:** `android/` (Kotlin + Compose, Room, offline-first sync). Build, emulator and e2e commands are in `android/README.md`.
 - **Tests:** `npm run test:unit` (vitest; store tests on a fresh database in the local Docker Postgres) and `npm run test:e2e` (Playwright against a local stack and a disposable Postgres container).
 

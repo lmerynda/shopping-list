@@ -13,6 +13,8 @@ android {
     namespace = "com.lmerynda.shoppinglist"
     compileSdk = 36
     defaultConfig {
+        // The web client id in src/lib/googleClient.ts: Google issues the app's ID tokens for it, and the server checks that.
+        buildConfigField("String", "GOOGLE_SERVER_CLIENT_ID", "\"273541253296-v0kfe87qt3iiovdkjl330oh4pj4ed6n6.apps.googleusercontent.com\"")
         applicationId = "com.lmerynda.shoppinglist"
         minSdk = 29
         targetSdk = 36
@@ -30,11 +32,14 @@ android {
             resValue("string", "app_name", "Groceries Dev")
             // Local stack only, reached through `adb reverse tcp:4000 tcp:4000`.
             buildConfigField("String", "API_URL", "\"http://127.0.0.1:4000\"")
+            // The local stack has /api/test/login: the dev app offers it beside Google (the emulator has no Google account).
+            buildConfigField("boolean", "TEST_SIGN_IN", "true")
         }
         create("official") {
             dimension = "channel"
             resValue("string", "app_name", "Groceries")
             buildConfigField("String", "API_URL", "\"https://api.groceries.lmerynda.com\"")
+            buildConfigField("boolean", "TEST_SIGN_IN", "false")
         }
     }
     // The official app's release key lives outside the repo; local.properties names its properties file
@@ -88,6 +93,9 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     testImplementation("junit:junit:4.13.2")
     // android.jar's org.json is a stub on the JVM; unit tests need the real one.
     testImplementation("org.json:json:20240303")

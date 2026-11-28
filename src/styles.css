@@ -114,7 +114,8 @@ h2 { font-size: 1.35rem; line-height: 1.25; }
 .text-field input::placeholder { color: var(--outline); }
 .primary-button, .filled-action, .danger-filled { display: inline-flex; min-height: 48px; padding: 0 24px; align-items: center; justify-content: center; gap: 8px; border-radius: 24px; background: var(--primary); color: var(--on-primary); font-weight: 700; }
 .back-link, .text-action { display: inline-flex; min-height: 48px; padding: 0 12px; align-items: center; gap: 8px; justify-self: start; border-radius: 24px; background: transparent; color: var(--primary); font-weight: 700; }
-.dev-code { padding: 12px 16px; border-radius: 12px; background: var(--secondary-container); color: var(--on-secondary-container); font-family: ui-monospace, monospace; font-size: .9rem; }
+/* color-scheme: light, or the browser paints Google's button iframe on an opaque white canvas in dark mode. */
+.google-button { min-height: 44px; display: flex; justify-content: center; color-scheme: light; }
 
 .shopping-screen { overflow: hidden; }
 .items-content { flex: 1; overflow-y: auto; padding: 8px 16px calc(104px + env(safe-area-inset-bottom)); }

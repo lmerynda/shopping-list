@@ -43,24 +43,13 @@ function normalizeEnvValue(value: string | undefined) {
   return trimmed;
 }
 
-function resolveMailConfig() {
-  const resendApiKey = normalizeEnvValue(process.env.RESEND_API_KEY);
-  const from = normalizeEnvValue(process.env.MAIL_FROM);
-
-  if (resendApiKey && from) {
-    return {
-      apiKey: resendApiKey,
-      from,
-    };
-  }
-  return null;
-}
-
 export const config = {
   nodeEnv: process.env.NODE_ENV ?? "development",
   port: Number(process.env.PORT ?? 4000),
   clientOrigin: process.env.CLIENT_ORIGIN ?? "http://127.0.0.1:4173",
   clientOriginRegex: createAllowedOriginRegex(),
   databaseUrl: resolveDatabaseUrl(),
-  mail: resolveMailConfig(),
+  // /api/test/* exist only when the server is started with --test-routes (npm run dev:server and the test
+  // stacks); production's start command never passes it.
+  testRoutes: process.argv.includes("--test-routes"),
 };

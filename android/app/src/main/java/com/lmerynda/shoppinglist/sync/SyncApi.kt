@@ -65,16 +65,13 @@ class HttpError(val status: Int, message: String) : IOException(message)
 /** The backend's REST API. Every call blocks; run it off the main thread. */
 class SyncApi(private val baseUrl: String, val http: OkHttpClient = defaultClient()) {
 
-    fun requestCode(email: String, displayName: String): String? {
-        val body = JSONObject().put("email", email).put("displayName", displayName)
-        return call("POST", "/api/auth/request-code", null, body) { it.optString("devCode").takeIf { code -> code.isNotEmpty() } }
-    }
+    /** Signs in with a Google ID token (issued for the app's web client id); the server checks it with Google. */
+    fun googleSignIn(idToken: String): SignedIn =
+        call("POST", "/api/auth/google", null, JSONObject().put("idToken", idToken), read = ::parseSignedIn)
 
-    fun verify(email: String, code: String): SignedIn {
-        return call("POST", "/api/auth/verify", null, JSONObject().put("email", email).put("code", code)) { answer ->
-            SignedIn(answer.getString("token"), parseAccount(answer.getJSONObject("session")))
-        }
-    }
+    /** The local stack's test sign-in (dev builds only: production has no test routes). */
+    fun testSignIn(email: String, displayName: String): SignedIn =
+        call("POST", "/api/test/login", null, JSONObject().put("email", email).put("displayName", displayName), read = ::parseSignedIn)
 
     fun session(token: String): Account = call("GET", "/api/session", token, null, read = ::parseAccount)
 
@@ -158,6 +155,8 @@ class SyncApi(private val baseUrl: String, val http: OkHttpClient = defaultClien
             .readTimeout(20, TimeUnit.SECONDS)
             .pingInterval(25, TimeUnit.SECONDS)
             .build()
+
+        fun parseSignedIn(answer: JSONObject) = SignedIn(answer.getString("token"), parseAccount(answer.getJSONObject("session")))
 
         fun parseAccount(session: JSONObject): Account {
             val user = session.getJSONObject("user")

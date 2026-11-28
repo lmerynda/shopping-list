@@ -5,7 +5,7 @@
   "scripts": {
     "test": "npm run test:unit && npm run test:e2e",
     "dev": "npm run db:up && concurrently -k \"npm:dev:server\" \"npm:dev:client\"",
-    "dev:server": "tsx watch server/index.ts",
+    "dev:server": "tsx watch server/index.ts --test-routes",
     "dev:client": "vite",
     "migrate": "tsx server/run-migrations.ts",
     "db:up": "docker compose up -d --wait postgres",
@@ -26,6 +26,7 @@
   "private": true,
   "dependencies": {
     "express": "^5.3.0",
+    "jose": "^6.2.18",
     "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

@@ -6,7 +6,7 @@ Decided 2026-11-25 (see `CLAUDE.md`): Android only, Kotlin + Jetpack Compose lik
 
 | PWA feature | Native app |
 |---|---|
-| Email-code sign-in (`request-code`, then `verify`; dev code shown outside production) | Same flow, reached from Settings ("Sign in to sync"). Optional: the app starts without an account. |
+| Sign in with Google (Google Identity Services button; the ID token goes to `/api/auth/google`) | Credential Manager's "Sign in with Google" sheet, reached from Settings ("Sign in to sync"); the dev app also has the local stack's test sign-in. Optional: the app starts without an account. |
 | Lists home: count of items to buy, list rows with active/checked counts, "Shared by X" / "Private list", the only list opens by itself | Same |
 | Create list | Same, offline too |
 | List screen: active items grouped by category order, mark bought, collapsible "Checked" section with re-add, add box with suggestions, duplicate active adds are ignored | Same, offline too. Suggestions are computed on the device (see below). |
@@ -94,7 +94,7 @@ All built and tested against the local Docker Postgres only. Migrations run on R
 
 **App e2e (`android/e2e/`, Node + adb + uiautomator, Commander's harness):** the device helper refuses a physical phone unless `ON_PHONE=1`; this project uses its own AVD `shoplist` on port 5580 (`emulator-5580`) because the `commander` AVD is often running in another session.
 1. Fresh install, no server reachable: create a list, add items (incl. a suggestion and a duplicate), check off, re-add, delete a list; force-stop and relaunch; everything is still there.
-2. Sign in through the real code flow (dev code read off the screen): local lists and items appear on the server (checked through the REST API).
+2. Sign in through the dev app's test sign-in (the emulator has no Google account): local lists and items appear on the server (checked through the REST API).
 3. Live: a second account (default-shared) adds an item through REST; it shows on the device within 2 s.
 4. Offline edits: remove `adb reverse`, check off and add items, relaunch the app, restore `adb reverse`; the server converges.
 5. Conflict: check off an item offline on the device, re-add it later through REST, reconnect; the item stays active on both sides.

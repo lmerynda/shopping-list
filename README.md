@@ -4,7 +4,7 @@ Shared shopping list app with:
 
 - live shared lists
 - hidden completed items with quick re-add
-- email-code sign-in
+- Sign in with Google
 - default sharing for new lists
 - local black-box E2E coverage
 - Postgres-backed backend
@@ -26,14 +26,7 @@ For frontend deployments, set:
 VITE_API_URL=https://your-backend.up.railway.app
 ```
 
-For Resend email delivery, set:
-
-```bash
-RESEND_API_KEY=<your-resend-api-key>
-MAIL_FROM=Shopping List <hello@mail.lmerynda.com>
-```
-
-`MAIL_FROM` is required when `RESEND_API_KEY` is set.
+Sign-in is Google only (client ids in `src/lib/googleClient.ts` and the Google Cloud project `groceries-516108`). Locally, the sign-in screen also offers a test sign-in.
 
 ## Test locally
 
@@ -53,8 +46,6 @@ Expected Railway variables:
 DATABASE_URL=<Railway Postgres connection string>
 CLIENT_ORIGIN=<your frontend origin>
 CLIENT_ORIGIN_REGEX=^https://shopping-list-.*\\.vercel\\.app$
-RESEND_API_KEY=<your-resend-api-key>
-MAIL_FROM=Shopping List <hello@mail.lmerynda.com>
 PORT=4000
 ```
 

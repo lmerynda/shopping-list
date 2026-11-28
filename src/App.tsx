@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { ItemSuggestion, SessionPayload, ShareSettings, ShoppingListState, ShoppingListSummary } from "./lib/types";
+import { GOOGLE_CLIENT_ID } from "./lib/googleClient";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:4000";
 const WS_URL = API_URL.startsWith("https://") ? API_URL.replace("https://", "wss://") : API_URL.replace("http://", "ws://");
 const STORAGE_KEY = "shopping-list-session-token";
 const THEME_KEY = "shopping-list-theme";
 
-type AuthStep = "request" | "verify";
 type Theme = "light" | "dark";
 type Route = { name: "home" } | { name: "list"; listId: string } | { name: "settings" };
 type IconName =
@@ -196,72 +196,105 @@ export function App() {
 }
 
 function AuthScreen(props: { onSignedIn: (token: string, session: SessionPayload) => void }) {
-  const isLocal = typeof window !== "undefined" && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname);
-  const [step, setStep] = useState<AuthStep>("request");
+  // The local stack also offers a test sign-in (the server's /api/test/login), for tests and for working without Google.
+  const isLocal = typeof window !== "undefined" && /^(localhost|127.0.0.1|[::1])$/.test(window.location.hostname);
   const [email, setEmail] = useState("");
   const [displayName, setDisplayName] = useState("");
-  const [code, setCode] = useState("");
-  const [devCode, setDevCode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const requestCode = async () => {
+  const finish = async (path: string, body: unknown, failure: string) => {
     setBusy(true);
     setError(null);
     try {
-      const result = await api<{ ok: true; devCode?: string }>("/api/auth/request-code", {
-        method: "POST", body: JSON.stringify({ email, displayName }),
-      });
-      setDevCode(result.devCode ?? null);
-      setStep("verify");
-    } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : "Unable to send code");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const signIn = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const result = await api<{ token: string; session: SessionPayload }>(
-        isLocal ? "/api/test/login" : "/api/auth/verify",
-        { method: "POST", body: JSON.stringify(isLocal ? { email, displayName } : { email, code }) },
-      );
+      const result = await api<{ token: string; session: SessionPayload }>(path, { method: "POST", body: JSON.stringify(body) });
       props.onSignedIn(result.token, result.session);
     } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : "Unable to sign in");
+      setError(nextError instanceof Error ? nextError.message : failure);
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <form className="auth-form" onSubmit={(event) => {
-      event.preventDefault();
-      void (isLocal || step === "verify" ? signIn() : requestCode());
-    }}>
-      {step === "request" ? (
-        <>
+    <div className="auth-form">
+      <p className="form-support">Sign in with your Google account. Lists are shared by the address it uses.</p>
+      <GoogleButton
+        onCredential={(idToken) => void finish("/api/auth/google", { idToken }, "Google sign-in failed")}
+        onError={setError}
+      />
+      {isLocal ? (
+        <form className="auth-form" onSubmit={(event) => {
+          event.preventDefault();
+          void finish("/api/test/login", { email, displayName }, "Unable to sign in");
+        }}>
+          <p className="form-support">Local stack: sign in for testing.</p>
           <TextField label="Display name" value={displayName} onChange={setDisplayName} placeholder="Alex" autoComplete="name" />
           <TextField label="Email" value={email} onChange={setEmail} placeholder="alex@example.com" type="email" autoComplete="email" />
           <button className="primary-button" disabled={busy || !email.trim() || !displayName.trim()}>
-            {busy ? "Please wait…" : isLocal ? "Sign in" : "Send magic code"}
+            {busy ? "Please wait…" : "Sign in"}
           </button>
-        </>
-      ) : (
-        <>
-          <button type="button" className="back-link" onClick={() => setStep("request")}><Icon name="arrowBack" /> Change email</button>
-          <p className="form-support">Enter the code sent to <strong>{email}</strong>.</p>
-          <TextField label="Verification code" value={code} onChange={setCode} placeholder="ABC123" autoComplete="one-time-code" />
-          {devCode ? <p className="dev-code" data-testid="dev-auth-code">Development code: <strong>{devCode}</strong></p> : null}
-          <button className="primary-button" disabled={busy || !code.trim()}>{busy ? "Signing in…" : "Sign in"}</button>
-        </>
-      )}
+        </form>
+      ) : null}
+      {busy && !isLocal ? <p className="form-support">Signing in…</p> : null}
+      <p className="form-support"><a href="/privacy.html">Privacy</a></p>
       {error ? <StatusMessage kind="error">{error}</StatusMessage> : null}
-    </form>
+    </div>
   );
+}
+
+type GoogleAccounts = {
+  id: {
+    initialize(options: { client_id: string; callback: (response: { credential: string }) => void }): void;
+    renderButton(parent: HTMLElement, options: Record<string, unknown>): void;
+  };
+};
+
+/** Google's own "Sign in with Google" button (Google Identity Services), loaded on demand. */
+function GoogleButton(props: { onCredential: (idToken: string) => void; onError: (message: string) => void }) {
+  const container = useRef<HTMLDivElement>(null);
+  const callbacks = useRef(props);
+  callbacks.current = props;
+
+  useEffect(() => {
+    let cancelled = false;
+    loadGoogleIdentity()
+      .then((accounts) => {
+        if (cancelled || !container.current) return;
+        accounts.id.initialize({ client_id: GOOGLE_CLIENT_ID, callback: (response) => callbacks.current.onCredential(response.credential) });
+        accounts.id.renderButton(container.current, { theme: "filled_black", size: "large", shape: "pill", text: "continue_with", width: 280 });
+      })
+      .catch(() => {
+        if (!cancelled) callbacks.current.onError("Couldn't load Google sign-in. Check your connection and reload.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return <div className="google-button" ref={container} data-testid="google-sign-in" />;
+}
+
+let googleIdentity: Promise<GoogleAccounts> | null = null;
+
+function loadGoogleIdentity(): Promise<GoogleAccounts> {
+  googleIdentity ??= new Promise<GoogleAccounts>((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.onload = () => {
+      const accounts = (window as unknown as { google?: { accounts?: GoogleAccounts } }).google?.accounts;
+      if (accounts) resolve(accounts);
+      else reject(new Error("Google Identity Services did not load"));
+    };
+    script.onerror = () => {
+      googleIdentity = null;
+      script.remove();
+      reject(new Error("Google Identity Services did not load"));
+    };
+    document.head.appendChild(script);
+  });
+  return googleIdentity;
 }
 
 function ListsHome(props: {
