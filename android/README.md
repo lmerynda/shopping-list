@@ -20,7 +20,7 @@ Two apps install side by side, so experiments never touch the app in daily use:
 | Server | local stack, `http://127.0.0.1:4000` through `adb reverse tcp:4000 tcp:4000` | production, `https://api.groceries.lmerynda.com` |
 | Icon | amber | green |
 
-All work, debugging and every e2e run use Groceries Dev. The official app changes only by a rollout, once the user approves the current work stream: build `officialRelease` from the approved commit and install it on the phone. A rollout that needs backend changes (new routes or migrations) needs the production backend deployed first, which is its own approval. The official build is not signed yet: the first rollout creates its release key, kept outside the repo.
+All work, debugging and every e2e run use Groceries Dev. The official app changes only by a rollout, once the user approves the current work stream: build `officialRelease` from the approved commit and install it on the phone. A rollout that needs backend changes (new routes or migrations) needs the production backend deployed first, which is its own approval. The official build is signed with its release key, kept outside the repo in `F:\keys\groceries\` (`release.jks` and `release.properties`, with a copy in `F:\keys\groceries-backup\`). `local.properties` names it with `release.signing=F:/keys/groceries/release.properties`; without that line `officialRelease` builds unsigned. Losing the key means the installed app can only be replaced by uninstalling it, which loses its unsynced edits.
 
 ## Build
 

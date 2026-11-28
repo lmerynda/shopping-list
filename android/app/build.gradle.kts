@@ -1,3 +1,7 @@
+import java.util.Properties
+
+fun readProperties(file: File) = Properties().apply { file.inputStream().use { load(it) } }
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -32,6 +36,21 @@ android {
             resValue("string", "app_name", "Groceries")
             buildConfigField("String", "API_URL", "\"https://api.groceries.lmerynda.com\"")
         }
+    }
+    // The official app's release key lives outside the repo; local.properties names its properties file
+    // (`release.signing=…`, android/README.md, "Dev and official"). Without it, officialRelease builds unsigned.
+    val releaseSigning = rootProject.file("local.properties").takeIf { it.exists() }?.let(::readProperties)
+        ?.getProperty("release.signing")?.let { path -> readProperties(file(path)) }
+    if (releaseSigning != null) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseSigning.getProperty("storeFile"))
+                storePassword = releaseSigning.getProperty("storePassword")
+                keyAlias = releaseSigning.getProperty("keyAlias")
+                keyPassword = releaseSigning.getProperty("keyPassword")
+            }
+        }
+        buildTypes { getByName("release") { signingConfig = signingConfigs.getByName("release") } }
     }
     buildFeatures {
         compose = true
