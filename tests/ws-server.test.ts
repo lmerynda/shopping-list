@@ -2,27 +2,14 @@
 // Drives the real server process (server/index.ts) on a fresh local database: a malformed WebSocket frame
 // must not take the API down, and a normal client must still get live updates afterwards.
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { createServer, connect } from "node:net";
+import { connect } from "node:net";
 import WebSocket from "ws";
-import { freshDatabase } from "./pg";
+import { startServer, type ServerProcess } from "./server-process";
 
-let server: ChildProcess;
+let server: ServerProcess;
 let api: string;
-let output = "";
-let exitCode: number | null | undefined;
-
-async function freePort() {
-  return new Promise<number>((resolve, reject) => {
-    const probe = createServer();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const { port } = probe.address() as { port: number };
-      probe.close(() => resolve(port));
-    });
-  });
-}
+const output = () => server.output();
 
 async function call(path: string, { token, method = "GET", body }: { token?: string; method?: string; body?: unknown } = {}) {
   const response = await fetch(api + path, {
@@ -62,27 +49,12 @@ async function sendRawFrame(port: number, frame: Buffer) {
 }
 
 beforeAll(async () => {
-  const pool = await freshDatabase("ws_server_test");
-  const databaseUrl = (pool.options as { connectionString: string }).connectionString;
-  await pool.end();
-  const port = await freePort();
-  api = `http://127.0.0.1:${port}`;
-  server = spawn(process.execPath, ["--import", "tsx", "server/index.ts", "--test-routes"], {
-    env: { ...process.env, PORT: String(port), DATABASE_URL: databaseUrl, NODE_ENV: "development" },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  server.stdout!.on("data", (data) => (output += data));
-  server.stderr!.on("data", (data) => (output += data));
-  server.once("exit", (code) => (exitCode = code));
-  const deadline = Date.now() + 20_000;
-  while (!output.includes("server listening")) {
-    if (exitCode !== undefined || Date.now() > deadline) throw new Error(`server did not start:\n${output}`);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
+  server = await startServer("ws_server_test");
+  api = server.api;
 }, 30_000);
 
 afterAll(() => {
-  server?.kill();
+  server?.stop();
 });
 
 test("an unmasked client frame closes that socket and leaves the server running", async () => {
@@ -90,11 +62,11 @@ test("an unmasked client frame closes that socket and leaves the server running"
   // A 3-byte text frame without the mask bit: clients must mask, so ws rejects it with an error event.
   await sendRawFrame(port, Buffer.from([0x81, 0x01, 0x41]));
   await new Promise((resolve) => setTimeout(resolve, 300));
-  expect(exitCode, output).toBeUndefined();
+  expect(server.exitCode(), output()).toBeUndefined();
   // A masked frame with a reserved opcode, to cover a second parser error path.
   await sendRawFrame(port, Buffer.from([0x83, 0x80, 0, 0, 0, 0]));
   await new Promise((resolve) => setTimeout(resolve, 300));
-  expect(exitCode, output).toBeUndefined();
+  expect(server.exitCode(), output()).toBeUndefined();
   expect(await call("/health")).toEqual({ ok: true });
 
   const owner = await call("/api/test/login", { method: "POST", body: { email: "owner@example.com", displayName: "Owner" } });
@@ -119,5 +91,5 @@ test("an unmasked client frame closes that socket and leaves the server running"
   }
   socket.close();
   expect(messages).toContainEqual({ type: "list-updated", listId });
-  expect(exitCode, output).toBeUndefined();
+  expect(server.exitCode(), output()).toBeUndefined();
 }, 20_000);
