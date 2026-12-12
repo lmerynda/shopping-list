@@ -89,6 +89,11 @@ async function requireUser(req: express.Request, res: express.Response, next: ex
   next();
 }
 
+// The user id requireUser put on the request. Routes with typed params (`/:listId`) pass a narrower Request type, so read it here.
+function authedUserId(req: object): number {
+  return (req as { userId: number }).userId;
+}
+
 // A client watches one list (`/ws?token=&listId=`, the PWA) or every list its account can see (`/ws?token=`, the app).
 type Client = { ws: import("ws").WebSocket; userId: number; listId: string | null };
 const clients = new Set<Client>();
@@ -207,12 +212,12 @@ app.post("/api/test/login", async (req, res) => {
 });
 
 app.get("/api/session", requireUser, async (req, res) => {
-  const userId = (req as express.Request & { userId: number }).userId;
+  const userId = authedUserId(req);
   res.json(await store.getSessionPayload(userId));
 });
 
 app.get("/api/share-settings", requireUser, async (req, res) => {
-  const userId = (req as express.Request & { userId: number }).userId;
+  const userId = authedUserId(req);
   res.json({ emails: await store.getDefaultShareEmails(userId) });
 });
 
@@ -222,12 +227,12 @@ app.put("/api/share-settings", requireUser, async (req, res) => {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
-  const userId = (req as express.Request & { userId: number }).userId;
+  const userId = authedUserId(req);
   res.json(await store.updateDefaultShareEmails(userId, parsed.data.emails));
 });
 
 app.get("/api/lists", requireUser, async (req, res) => {
-  const userId = (req as express.Request & { userId: number }).userId;
+  const userId = authedUserId(req);
   res.json(await store.getListSummaries(userId));
 });
 
@@ -237,14 +242,14 @@ app.post("/api/lists", requireUser, async (req, res) => {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
-  const userId = (req as express.Request & { userId: number }).userId;
+  const userId = authedUserId(req);
   const id = await store.createList(userId, parsed.data.id, parsed.data.name);
   res.status(201).json({ id });
   broadcastLists([id]);
 });
 
 app.get("/api/lists/:listId", requireUser, async (req, res) => {
-  const userId = (req as express.Request & { userId: number }).userId;
+  const userId = authedUserId(req);
   try {
     res.json(await store.getListState(userId, String(req.params.listId)));
   } catch {
@@ -253,7 +258,7 @@ app.get("/api/lists/:listId", requireUser, async (req, res) => {
 });
 
 app.delete("/api/lists/:listId", requireUser, async (req, res) => {
-  const userId = (req as express.Request & { userId: number }).userId;
+  const userId = authedUserId(req);
   try {
     await store.deleteList(userId, String(req.params.listId));
     res.status(204).end();
@@ -264,7 +269,7 @@ app.delete("/api/lists/:listId", requireUser, async (req, res) => {
 });
 
 app.get("/api/lists/:listId/item-suggestions", requireUser, async (req, res) => {
-  const userId = (req as express.Request & { userId: number }).userId;
+  const userId = authedUserId(req);
   try {
     res.json(await store.getItemSuggestions(userId, String(req.params.listId), String(req.query.q ?? "")));
   } catch {
@@ -278,7 +283,7 @@ app.post("/api/lists/:listId/items", requireUser, async (req, res) => {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
-  const userId = (req as express.Request & { userId: number }).userId;
+  const userId = authedUserId(req);
   const listId = String(req.params.listId);
   try {
     const itemId = await store.addListItem(userId, listId, parsed.data.id, parsed.data.name);
@@ -295,7 +300,7 @@ app.patch("/api/items/:itemId", requireUser, async (req, res) => {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
-  const userId = (req as express.Request & { userId: number }).userId;
+  const userId = authedUserId(req);
   try {
     const listId = await store.updateItem(userId, String(req.params.itemId), parsed.data);
     res.status(204).end();
@@ -311,7 +316,7 @@ app.post("/api/sync/push", requireUser, async (req, res) => {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
-  const userId = (req as express.Request & { userId: number }).userId;
+  const userId = authedUserId(req);
   const { touchedListIds, ...answer } = await store.pushChanges(userId, parsed.data);
   res.json(answer);
   broadcastLists(touchedListIds);
@@ -323,7 +328,7 @@ app.get("/api/sync/changes", requireUser, async (req, res) => {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
-  const userId = (req as express.Request & { userId: number }).userId;
+  const userId = authedUserId(req);
   res.json(await store.getChanges(userId, parsed.data.since, parsed.data.limit));
 });
 
