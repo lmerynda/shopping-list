@@ -1,0 +1,95 @@
+package com.lmerynda.shoppinglist.domain
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class ScanCleanupTest {
+    private fun clean(vararg lines: String) = cleanScannedLines(lines.map { ScanLine(it) })
+
+    @Test
+    fun emptyInputGivesNoItems() {
+        assertEquals(emptyList<ScannedItem>(), cleanScannedLines(emptyList()))
+        assertEquals(emptyList<ScannedItem>(), clean("", "   ", "\t"))
+    }
+
+    @Test
+    fun theWhiteboardList() {
+        val items = clean("rodzynki", "MĄKA", "OLEJ (!)", "JAJKA 2x", "MASŁO", "CUKIER", "CYTRYNY", "POMIDORY", "CEBULA")
+        assertEquals(
+            listOf(
+                ScannedItem("rodzynki", 1), ScannedItem("MĄKA", 1), ScannedItem("OLEJ", 1), ScannedItem("JAJKA", 2),
+                ScannedItem("MASŁO", 1), ScannedItem("CUKIER", 1), ScannedItem("CYTRYNY", 1), ScannedItem("POMIDORY", 1),
+                ScannedItem("CEBULA", 1),
+            ),
+            items,
+        )
+    }
+
+    @Test
+    fun polishLettersSurviveAsWritten() {
+        assertEquals(listOf(ScannedItem("ĄŁĘ", 1), ScannedItem("żółć", 3), ScannedItem("ŚLIWKI Ń", 1)), clean("ĄŁĘ", "żółć x3", "ŚLIWKI Ń"))
+        // Two Polish letters are a name; one is not.
+        assertEquals(ScannedItem("Ął", 1), cleanScannedLine("Ął"))
+        assertNull(cleanScannedLine("Ł"))
+    }
+
+    @Test
+    fun quantityForms() {
+        assertEquals(ScannedItem("JAJKA", 2), cleanScannedLine("JAJKA 2x"))
+        assertEquals(ScannedItem("JAJKA", 12), cleanScannedLine("JAJKA 12x"))
+        assertEquals(ScannedItem("JAJKA", 2), cleanScannedLine("JAJKA x2"))
+        assertEquals(ScannedItem("JAJKA", 12), cleanScannedLine("JAJKA x12"))
+        assertEquals(ScannedItem("JAJKA", 2), cleanScannedLine("JAJKA 2 x"))
+        assertEquals(ScannedItem("JAJKA", 2), cleanScannedLine("JAJKA ×2"))
+        assertEquals(ScannedItem("JAJKA", 2), cleanScannedLine("2x JAJKA"))
+        assertEquals(ScannedItem("JAJKA", 12), cleanScannedLine("12x JAJKA"))
+        assertEquals(ScannedItem("bułki", 6), cleanScannedLine("bułki 6 szt."))
+        assertEquals(ScannedItem("bułki", 1), cleanScannedLine("bułki"))
+        // Digits that are part of the name are not a quantity.
+        assertEquals(ScannedItem("Mleko 3,2%", 1), cleanScannedLine("Mleko 3,2%"))
+        assertEquals(ScannedItem("MAX2", 1), cleanScannedLine("MAX2"))
+        // Zero is not a quantity to buy; huge numbers are capped.
+        assertEquals(ScannedItem("JAJKA", 1), cleanScannedLine("JAJKA 0x"))
+        assertEquals(ScannedItem("JAJKA", SCAN_QUANTITY_MAX), cleanScannedLine("JAJKA 999x"))
+    }
+
+    @Test
+    fun notesAreDropped() {
+        assertEquals(ScannedItem("OLEJ", 1), cleanScannedLine("OLEJ (!)"))
+        assertEquals(ScannedItem("OLEJ", 1), cleanScannedLine("OLEJ (!"))
+        assertEquals(ScannedItem("OLEJ", 1), cleanScannedLine("OLEJ !"))
+        assertEquals(ScannedItem("JAJKA", 2), cleanScannedLine("JAJKA 2x (!)"))
+        assertEquals(ScannedItem("ser", 1), cleanScannedLine("- ser [żółty]"))
+        assertEquals(ScannedItem("chleb", 1), cleanScannedLine("1. chleb"))
+    }
+
+    @Test
+    fun noteOnlyAndPartialLinesAreLeftOut() {
+        assertNull(cleanScannedLine("(!)"))
+        assertNull(cleanScannedLine("!!"))
+        assertNull(cleanScannedLine("2x"))
+        assertNull(cleanScannedLine("- (pilne)"))
+        assertNull(cleanScannedLine("POMI-"))
+        assertEquals(listOf(ScannedItem("MASŁO", 1)), cleanScannedLines(listOf(ScanLine("CEBU", cutOff = true), ScanLine("MASŁO"))))
+    }
+
+    @Test
+    fun aRepeatedNameIsKeptOnceWithTheLargerQuantity() {
+        assertEquals(listOf(ScannedItem("Jajka", 3), ScannedItem("ser", 1)), clean("Jajka", "ser", "JAJKA x3"))
+    }
+
+    @Test
+    fun overlongNamesAreLeftOut() {
+        assertEquals(ScannedItem("y".repeat(ITEM_NAME_MAX), 1), cleanScannedLine("y".repeat(ITEM_NAME_MAX)))
+        assertNull(cleanScannedLine("y".repeat(ITEM_NAME_MAX + 1)))
+    }
+
+    @Test
+    fun listNameCarriesTheQuantity() {
+        assertEquals("JAJKA x2", ScannedItem("JAJKA", 2).listName())
+        assertEquals("OLEJ", ScannedItem("OLEJ", 1).listName())
+        // It reads back as the same item.
+        assertEquals(ScannedItem("JAJKA", 12), cleanScannedLine(ScannedItem("JAJKA", 12).listName()))
+    }
+}
