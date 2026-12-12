@@ -10,6 +10,8 @@ const val SCAN_QUANTITY_MAX = 99
 
 // "(!)", "(pilne)": notes in brackets. A bracket left open by the end of the line goes too.
 private val NOTE = Regex("""\([^)]*\)?|\[[^]]*]?""")
+// What is left of a "(!)" whose "(" was not read: "OLEJ )", "OLEJ !)", and "!" misread as l, I or |.
+private val NOTE_TAIL = Regex("""\s[!lI|]?[)\]]$""")
 // Bullets, dashes and checkboxes in front of the name, and list numbers such as "1." or "2)".
 private val LEADING_MARK = Regex("""^(?:[-–—•*·>□☐✓✔]+|\d{1,2}[.)])\s*""")
 // "2x", "2 x", "x2", "×2", "2 szt", "2szt." at the start or end, as a separate word: "12x" is 12, never 2.
@@ -38,7 +40,7 @@ fun cleanScannedLines(lines: List<ScanLine>): List<ScannedItem> {
 
 /** One line as an item, or null when nothing that reads as a name is left. */
 fun cleanScannedLine(raw: String): ScannedItem? {
-    var text = raw.replace(NOTE, " ").replace(Regex("""\s+"""), " ").trim()
+    var text = raw.replace(NOTE, " ").replace(Regex("""\s+"""), " ").trim().replace(NOTE_TAIL, "")
     text = text.replace(LEADING_MARK, "")
     // A hyphen at the end means the word goes on in a line the photo didn't catch.
     if (Regex("""\p{L}-$""").containsMatchIn(text)) return null

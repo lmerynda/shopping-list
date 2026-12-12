@@ -59,6 +59,14 @@ class ScanCleanupTest {
         assertEquals(ScannedItem("OLEJ", 1), cleanScannedLine("OLEJ (!)"))
         assertEquals(ScannedItem("OLEJ", 1), cleanScannedLine("OLEJ (!"))
         assertEquals(ScannedItem("OLEJ", 1), cleanScannedLine("OLEJ !"))
+        // The "(" of a note not read: ML Kit gave "OLEJ )" for "OLEJ (!)" on the full-size whiteboard photo.
+        assertEquals(ScannedItem("OLEJ", 1), cleanScannedLine("OLEJ )"))
+        assertEquals(ScannedItem("OLEJ", 1), cleanScannedLine("OLEJ !)"))
+        assertEquals(ScannedItem("OLEJ", 1), cleanScannedLine("OLEJ l)"))
+        assertEquals(ScannedItem("JAJKA", 2), cleanScannedLine("JAJKA 2x !)"))
+        // A word in brackets is a whole note, and a long word before ")" is kept as written.
+        assertEquals(ScannedItem("ser", 1), cleanScannedLine("ser (żółty)"))
+        assertEquals(ScannedItem("Mleko 2%)", 1), cleanScannedLine("Mleko 2%)"))
         assertEquals(ScannedItem("JAJKA", 2), cleanScannedLine("JAJKA 2x (!)"))
         assertEquals(ScannedItem("ser", 1), cleanScannedLine("- ser [żółty]"))
         assertEquals(ScannedItem("chleb", 1), cleanScannedLine("1. chleb"))
