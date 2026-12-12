@@ -60,7 +60,12 @@ import com.lmerynda.shoppinglist.domain.validItemName
 import com.lmerynda.shoppinglist.scan.loadPhoto
 import com.lmerynda.shoppinglist.scan.TextReaderUnavailable
 import com.lmerynda.shoppinglist.scan.readLines
+import com.lmerynda.shoppinglist.scan.uploadJpeg
+import com.lmerynda.shoppinglist.sync.HttpError
+import com.lmerynda.shoppinglist.sync.SyncEngine
+import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -71,7 +76,17 @@ data class ReviewItem(val key: Long, val name: String, val quantity: Int) {
 }
 
 /** Who read the photo. */
-enum class ScanSource(val label: String) { PHONE("Read on this phone") }
+enum class ScanSource(val label: String) { PHONE("Read on this phone"), CLAUDE("Read by Claude") }
+
+/** The better scan: Claude on the server reads the same photo, for handwriting the phone misreads. */
+sealed interface BetterScan {
+    /** Not signed in (or sync paused): the server serves accounts only. */
+    data object SignedOut : BetterScan
+    data object Offered : BetterScan
+    data object Running : BetterScan
+    data class Failed(val message: String) : BetterScan
+    data object Done : BetterScan
+}
 
 sealed interface ScanPhase {
     data object Reading : ScanPhase
@@ -87,6 +102,7 @@ data class ScanState(
     val photo: Bitmap? = null,
     val items: List<ReviewItem> = emptyList(),
     val source: ScanSource = ScanSource.PHONE,
+    val better: BetterScan = BetterScan.SignedOut,
 ) {
     val addable: Int get() = items.count { it.valid }
 }
@@ -95,6 +111,7 @@ data class ScanState(
 class ScanViewModel(
     private val app: Application,
     private val repository: Repository,
+    private val sync: SyncEngine,
     private val listId: String,
     photoUri: String,
 ) : ViewModel() {
@@ -103,6 +120,19 @@ class ScanViewModel(
     private var nextKey = 0L
 
     init {
+        viewModelScope.launch {
+            combine(repository.accountUserId, repository.sessionLost) { userId, lost -> userId != null && !lost }.collect { usable ->
+                _state.update { state ->
+                    state.copy(
+                        better = when {
+                            !usable -> BetterScan.SignedOut
+                            state.better == BetterScan.SignedOut -> BetterScan.Offered
+                            else -> state.better
+                        },
+                    )
+                }
+            }
+        }
         viewModelScope.launch {
             val photo = try {
                 loadPhoto(app, Uri.parse(photoUri))
@@ -124,6 +154,37 @@ class ScanViewModel(
     private fun show(items: List<ScannedItem>, source: ScanSource) {
         _state.update { state ->
             state.copy(phase = ScanPhase.Ready, source = source, items = items.map { ReviewItem(nextKey++, it.name, it.quantity) })
+        }
+    }
+
+    /** Sends the photo to the server for Claude to read; its items replace the phone's when it answers. */
+    fun betterScan() {
+        val photo = _state.value.photo ?: return
+        if (_state.value.better == BetterScan.Running || _state.value.better == BetterScan.SignedOut) return
+        _state.update { it.copy(better = BetterScan.Running) }
+        viewModelScope.launch {
+            val outcome: BetterScan = try {
+                val items = sync.scanPhoto(uploadJpeg(photo))
+                if (items == null) {
+                    BetterScan.SignedOut
+                } else {
+                    show(items, ScanSource.CLAUDE)
+                    BetterScan.Done
+                }
+            } catch (refused: HttpError) {
+                BetterScan.Failed(
+                    when (refused.status) {
+                        401 -> "Sign in again to use better scan."
+                        413 -> "This photo is too large to send."
+                        422 -> "Claude couldn't read this photo."
+                        503 -> "Better scan isn't available on the server right now."
+                        else -> "Better scan failed. Try again."
+                    },
+                )
+            } catch (offline: IOException) {
+                BetterScan.Failed("Couldn't reach the server. Check the connection and try again.")
+            }
+            _state.update { it.copy(better = outcome) }
         }
     }
 
@@ -158,6 +219,7 @@ fun ScanScreen(
     onRemove: (Long) -> Unit,
     onAddLine: () -> Unit,
     onAddAll: () -> Unit,
+    onBetterScan: () -> Unit,
     onBack: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
@@ -176,7 +238,7 @@ fun ScanScreen(
                     Text(if (phase == ScanPhase.Reading) "Reading the photo…" else "Adding…", modifier = Modifier.testTag("scan_reading"))
                 }
                 is ScanPhase.Failed -> EmptyState(AppIcons.Image, "Couldn't read this photo", phase.message, Modifier.padding(24.dp).testTag("scan_failed"))
-                ScanPhase.Ready -> ReviewList(state, onRename, onQuantity, onRemove, onAddLine)
+                ScanPhase.Ready -> ReviewList(state, onRename, onQuantity, onRemove, onAddLine, onBetterScan)
             }
         }
         if (state.phase == ScanPhase.Ready) {
@@ -203,6 +265,7 @@ private fun ReviewList(
     onQuantity: (Long, Int) -> Unit,
     onRemove: (Long) -> Unit,
     onAddLine: () -> Unit,
+    onBetterScan: () -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {
         state.photo?.let { photo ->
@@ -212,6 +275,12 @@ private fun ReviewList(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxWidth().height(140.dp).clip(RoundedCornerShape(20.dp)).testTag("scan_photo"),
                 )
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+        if (state.better != BetterScan.Done) {
+            item(key = "better") {
+                BetterScanCard(state.better, onBetterScan)
                 Spacer(Modifier.height(12.dp))
             }
         }
@@ -292,6 +361,41 @@ private fun ReviewRow(index: Int, item: ReviewItem, onRename: (Long, String) -> 
         }
         IconButton(onClick = { onRemove(item.key) }, modifier = Modifier.testTag("scan_remove_$index")) {
             Icon(AppIcons.Close, contentDescription = "Remove ${item.name}", modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+/** Offers Claude's reading of the photo, says it is running, or why it failed. */
+@Composable
+private fun BetterScanCard(better: BetterScan, onBetterScan: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.secondaryContainer)
+            .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
+            .testTag("scan_better_card"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        val color = MaterialTheme.colorScheme.onSecondaryContainer
+        Text(
+            when (better) {
+                BetterScan.SignedOut -> "Handwriting misread? Sign in to have Claude read this photo."
+                BetterScan.Running -> "Claude is reading the photo…"
+                is BetterScan.Failed -> better.message
+                else -> "Handwriting misread? Claude can read this photo on the Groceries server."
+            },
+            Modifier.weight(1f).testTag("scan_better_text"),
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (better is BetterScan.Failed) MaterialTheme.colorScheme.error else color,
+        )
+        when (better) {
+            BetterScan.Running -> CircularProgressIndicator(Modifier.size(24.dp).padding(end = 8.dp), strokeWidth = 2.5.dp)
+            BetterScan.Offered, is BetterScan.Failed -> androidx.compose.material3.TextButton(
+                onClick = onBetterScan, modifier = Modifier.testTag("scan_better"),
+            ) { Text(if (better is BetterScan.Failed) "Try again" else "Better scan") }
+            else -> Unit
         }
     }
 }

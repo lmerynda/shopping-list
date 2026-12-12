@@ -34,6 +34,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
 import java.io.IOException
+import com.lmerynda.shoppinglist.domain.ScannedItem
 import java.util.concurrent.TimeUnit
 
 /**
@@ -230,6 +231,24 @@ class SyncEngine(
             Log.i(TAG, "share settings not refreshed: ${refused.status}")
         }
         return false
+    }
+
+    /**
+     * Better scan of a list photo (a JPEG) on the server. Null when there is no usable session (signed out, or sync
+     * paused until the shopper signs in again). A 401 pauses sync the way a sync round would.
+     */
+    suspend fun scanPhoto(jpeg: ByteArray): List<ScannedItem>? {
+        val token = dao.kv(Kv.TOKEN) ?: return null
+        if (dao.kv(Kv.SESSION_LOST) != null) return null
+        try {
+            return withContext(Dispatchers.IO) { api.scanPhoto(token, jpeg) }
+        } catch (error: HttpError) {
+            if (error.status == 401) {
+                dao.putKv(KvEntity(Kv.SESSION_LOST, "1"))
+                stopLive()
+            }
+            throw error
+        }
     }
 
     private suspend fun push(token: String) {

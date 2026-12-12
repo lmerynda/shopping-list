@@ -186,7 +186,7 @@ private fun ScreenContent(screen: Screen, app: AppViewModel, repository: Reposit
         is Screen.Scan -> {
             val application = LocalContext.current.applicationContext as Application
             val vm: ScanViewModel = viewModel(key = "scan-${screen.listId}-${screen.photoUri}") {
-                ScanViewModel(application, repository, screen.listId, screen.photoUri)
+                ScanViewModel(application, repository, sync, screen.listId, screen.photoUri)
             }
             val state by vm.state.collectAsStateWithLifecycle()
             LaunchedEffect(state.phase) {
@@ -199,6 +199,7 @@ private fun ScreenContent(screen: Screen, app: AppViewModel, repository: Reposit
                 onRemove = vm::remove,
                 onAddLine = vm::addLine,
                 onAddAll = vm::addAll,
+                onBetterScan = vm::betterScan,
                 onBack = { app.back() },
             )
         }

@@ -1,7 +1,9 @@
 // Scan a list from a photo: the whiteboard fixture (tests/fixtures/whiteboard-list.jpg) is picked through the system
-// photo picker, read on the device by ML Kit, reviewed and added. Build first, then:
+// photo picker, read on the device by ML Kit, reviewed and added; then, signed in, the same photo goes through better
+// scan (the server reads it with Claude). Build first, start the local stack, then:
 //   ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/scan.mjs
-// The first scan on a fresh emulator waits for Play services to fetch the text model (needs a connection).
+// Without an ANTHROPIC_API_KEY, run the server against the stub Claude API (scripts/stub-claude.mjs, which says how);
+// its answer is canned, so the better-scan score then proves the wiring, not the model.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {adb, clearText, control, installApp, screenText, launch, tapInPicker, nodes, pkg, shot, sleep, tap, typeText, waitFor, waitForControl} from './device.mjs';
@@ -38,6 +40,17 @@ export async function scanNewestPhoto() {
   tapInPicker(photo.bounds);
   await waitFor('the review screen', ns => !!control('scan_add', ns) || !!control('scan_failed', ns), 120000);
   assert.equal(control('scan_failed'), undefined, 'the photo was read');
+}
+
+async function home() {
+  for (let i = 0; i < 6; i++) {
+    const ns = nodes();
+    if (control('title', ns)?.text === 'Groceries') return;
+    if (control('back', ns)) tap('back', ns);
+    else adb('shell', 'input', 'keyevent', 'KEYCODE_BACK');
+    await sleep(500);
+  }
+  await waitFor('home', ns => control('title', ns)?.text === 'Groceries');
 }
 
 export function compare(rows) {
@@ -101,5 +114,47 @@ if (import.meta.main) {
   assert.ok(control('item_JAJKA x2'), 'JAJKA carries its quantity on the list');
   if (misread >= 0) assert.ok(control('item_rodzynki') || (adb('shell', 'input', 'swipe', '540', '700', '540', '1500', '300'), await sleep(600), control('item_rodzynki')), 'the fixed name was added');
   shot('scan-02-list-after-phone-scan');
+
+  step('better scan needs an account: sign in with the dev build test sign-in on the local stack');
+  const health = await fetch('http://127.0.0.1:4000/health').then(r => r.json()).catch(() => null);
+  assert.ok(health?.ok, 'start the local server first (see the top of this file)');
+  adb('reverse', 'tcp:4000', 'tcp:4000');
+  await home();
+  tap('settings');
+  await waitForControl('sign_in');
+  tap('sign_in');
+  await typeText('display_name', 'Scanner');
+  await typeText('email', `scan${Date.now()}@example.com`);
+  adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER');
+  await waitFor('signed in', ns => ['Groceries', 'Zakupy'].includes(control('title', ns)?.text), 15000);
+  await home();
+  tap('new_list');
+  await waitForControl('list_name');
+  await typeText('list_name', 'Druga');
+  tap('create_list');
+  // With other lists there, a new list isn't opened by itself.
+  await waitForControl('list_row_Druga');
+  tap('list_row_Druga');
+  await waitForControl('scan', 10000);
+
+  step('scan the same photo, then better scan it');
+  await scanNewestPhoto();
+  await waitFor('better scan offered', ns => !!control('scan_better', ns));
+  shot('scan-03-better-scan-offered');
+  tap('scan_better');
+  await waitFor('the better scan', ns => control('subtitle', ns)?.text === 'Read by Claude', 150000);
+  await waitFor('the card gone', ns => !control('scan_better_card', ns));
+  shot('scan-04-review-claude');
+  const better = await reviewRows();
+  console.log('  ' + JSON.stringify(better));
+  compare(better);
+  assert.ok(better.some(([n, q]) => n === 'OLEJ' && q === 1), 'OLEJ without its (!)');
+  assert.ok(better.some(([n, q]) => n === 'JAJKA' && q === 2), 'JAJKA as two');
+  assert.ok(better.every(([n]) => !n.includes('(') && !n.includes('!')), 'no notes left in names');
+  adb('shell', 'input', 'swipe', '540', '900', '540', '1700', '300');
+  tap('scan_add');
+  await waitFor('back on the list', ns => !!control('add_item_field', ns), 15000);
+  await waitFor('nine to buy', ns => /^9 to buy/.test(control('subtitle', ns)?.text ?? ''));
+  shot('scan-05-list-after-better-scan');
   console.log('scan e2e passed');
 }

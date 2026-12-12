@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -28,6 +29,9 @@ import kotlin.math.roundToInt
 
 /** Longest side of the photo kept in memory: enough for handwriting, small enough for any phone. */
 private const val WORKING_SIDE = 2048
+
+/** Longest side sent for a better scan: the most a Claude vision model uses before it scales down itself. */
+private const val UPLOAD_SIDE = 1568
 
 /**
  * Loads the photo at [uri] upright (ImageDecoder applies the EXIF rotation), scaled down to [WORKING_SIDE] at most.
@@ -109,5 +113,20 @@ suspend fun readLines(context: Context, photo: Bitmap): List<ScanLine> {
             }
     } finally {
         recognizer.close()
+    }
+}
+
+/** The photo as a JPEG for a better scan, scaled to [UPLOAD_SIDE] at most. */
+suspend fun uploadJpeg(photo: Bitmap): ByteArray = withContext(Dispatchers.Default) {
+    val longest = max(photo.width, photo.height)
+    val scaled = if (longest > UPLOAD_SIDE) {
+        val scale = UPLOAD_SIDE.toFloat() / longest
+        Bitmap.createScaledBitmap(photo, (photo.width * scale).roundToInt(), (photo.height * scale).roundToInt(), true)
+    } else {
+        photo
+    }
+    ByteArrayOutputStream().use { out ->
+        scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        out.toByteArray()
     }
 }

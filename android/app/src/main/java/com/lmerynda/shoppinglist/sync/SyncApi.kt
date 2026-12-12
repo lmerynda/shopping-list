@@ -3,10 +3,14 @@ package com.lmerynda.shoppinglist.sync
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import com.lmerynda.shoppinglist.domain.SCAN_QUANTITY_MAX
+import com.lmerynda.shoppinglist.domain.ScannedItem
+import com.lmerynda.shoppinglist.domain.validItemName
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -114,6 +118,13 @@ class SyncApi(private val baseUrl: String, val http: OkHttpClient = defaultClien
     fun changes(token: String, since: Long, limit: Int = 500): Changes =
         call("GET", "/api/sync/changes?since=$since&limit=$limit", token, null, read = ::parseChanges)
 
+    /**
+     * Better scan: the server reads the photo (a JPEG) with Claude and returns its items. A model takes a while with a
+     * photo, so this call waits longer than the others.
+     */
+    fun scanPhoto(token: String, jpeg: ByteArray): List<ScannedItem> =
+        send("POST", "/api/scan", token, jpeg.toRequestBody(JPEG), http.newBuilder().readTimeout(90, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS).build(), ::parseScanAnswer)
+
     fun webSocketUrl(token: String) = baseUrl.replaceFirst("http", "ws") + "/ws?token=" + token
 
     /**
@@ -128,10 +139,19 @@ class SyncApi(private val baseUrl: String, val http: OkHttpClient = defaultClien
         body: JSONObject?,
         client: OkHttpClient = http,
         read: (JSONObject) -> T,
+    ): T = send(method, path, token, body?.toString()?.toRequestBody(JSON), client, read)
+
+    private fun <T> send(
+        method: String,
+        path: String,
+        token: String?,
+        body: RequestBody?,
+        client: OkHttpClient,
+        read: (JSONObject) -> T,
     ): T {
         val request = Request.Builder().url(baseUrl + path).apply {
             token?.let { header("Authorization", "Bearer $it") }
-            method(method, body?.toString()?.toRequestBody(JSON))
+            method(method, body)
         }.build()
         client.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
@@ -149,12 +169,18 @@ class SyncApi(private val baseUrl: String, val http: OkHttpClient = defaultClien
 
     companion object {
         private val JSON = "application/json".toMediaType()
+        private val JPEG = "image/jpeg".toMediaType()
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .pingInterval(25, TimeUnit.SECONDS)
             .build()
+
+        /** The items of a better scan; a row with no usable name is skipped, the quantity kept to 1-99. */
+        fun parseScanAnswer(json: JSONObject): List<ScannedItem> = json.getJSONArray("items").objects().mapNotNull { item ->
+            validItemName(item.getString("name"))?.let { ScannedItem(it, item.getInt("quantity").coerceIn(1, SCAN_QUANTITY_MAX)) }
+        }
 
         fun parseSignedIn(answer: JSONObject) = SignedIn(answer.getString("token"), parseAccount(answer.getJSONObject("session")))
 

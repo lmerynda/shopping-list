@@ -1,5 +1,7 @@
 package com.lmerynda.shoppinglist.sync
 
+import com.lmerynda.shoppinglist.domain.SCAN_QUANTITY_MAX
+import com.lmerynda.shoppinglist.domain.ScannedItem
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -21,6 +23,17 @@ class SyncApiParseTest {
         assertEquals("Jabłka", item.name)
         assertEquals(true, item.deleted)
         assertEquals("2026-11-26T04:16:00.000Z", item.completedAt)
+    }
+
+    @Test fun parsesABetterScanAnswer() {
+        val items = SyncApi.parseScanAnswer(
+            JSONObject("""{"items":[{"name":"MĄKA","quantity":1},{"name":" JAJKA ","quantity":2},{"name":"   ","quantity":1},{"name":"Łosoś","quantity":0},{"name":"CUKIER","quantity":500}]}"""),
+        )
+        assertEquals(
+            listOf(ScannedItem("MĄKA", 1), ScannedItem("JAJKA", 2), ScannedItem("Łosoś", 1), ScannedItem("CUKIER", SCAN_QUANTITY_MAX)),
+            items,
+        )
+        assertEquals(emptyList<ScannedItem>(), SyncApi.parseScanAnswer(JSONObject("""{"items":[]}""")))
     }
 
     @Test fun parsesAnEmptyChangesPage() {
