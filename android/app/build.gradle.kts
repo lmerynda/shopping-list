@@ -15,6 +15,8 @@ android {
     defaultConfig {
         // The web client id in src/lib/googleClient.ts: Google issues the app's ID tokens for it, and the server checks that.
         buildConfigField("String", "GOOGLE_SERVER_CLIENT_ID", "\"273541253296-v0kfe87qt3iiovdkjl330oh4pj4ed6n6.apps.googleusercontent.com\"")
+        // Better scan (Claude on the server, POST /api/scan) stays off in both apps until the server has a Claude key.
+        buildConfigField("boolean", "BETTER_SCAN", "false")
         applicationId = "com.lmerynda.shoppinglist"
         minSdk = 29
         targetSdk = 36

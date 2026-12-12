@@ -3,6 +3,7 @@ package com.lmerynda.shoppinglist.ui
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
+import com.lmerynda.shoppinglist.BuildConfig
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -103,8 +104,13 @@ data class ScanState(
     val items: List<ReviewItem> = emptyList(),
     val source: ScanSource = ScanSource.PHONE,
     val better: BetterScan = BetterScan.SignedOut,
+    /** Off ([BuildConfig.BETTER_SCAN]) until the server has a Claude key: the review screen then offers no better scan. */
+    val betterScanEnabled: Boolean = BuildConfig.BETTER_SCAN,
 ) {
     val addable: Int get() = items.count { it.valid }
+
+    /** The better-scan card shows until Claude's items replace the phone's. */
+    val offersBetterScan: Boolean get() = betterScanEnabled && better != BetterScan.Done
 }
 
 /** Reads one photo into candidate items, lets the shopper fix them, then adds them to the list. */
@@ -120,7 +126,7 @@ class ScanViewModel(
     private var nextKey = 0L
 
     init {
-        viewModelScope.launch {
+        if (_state.value.betterScanEnabled) viewModelScope.launch {
             combine(repository.accountUserId, repository.sessionLost) { userId, lost -> userId != null && !lost }.collect { usable ->
                 _state.update { state ->
                     state.copy(
@@ -160,7 +166,7 @@ class ScanViewModel(
     /** Sends the photo to the server for Claude to read; its items replace the phone's when it answers. */
     fun betterScan() {
         val photo = _state.value.photo ?: return
-        if (_state.value.better == BetterScan.Running || _state.value.better == BetterScan.SignedOut) return
+        if (!_state.value.offersBetterScan || _state.value.better == BetterScan.Running || _state.value.better == BetterScan.SignedOut) return
         _state.update { it.copy(better = BetterScan.Running) }
         viewModelScope.launch {
             val outcome: BetterScan = try {
@@ -278,7 +284,7 @@ private fun ReviewList(
                 Spacer(Modifier.height(12.dp))
             }
         }
-        if (state.better != BetterScan.Done) {
+        if (state.offersBetterScan) {
             item(key = "better") {
                 BetterScanCard(state.better, onBetterScan)
                 Spacer(Modifier.height(12.dp))

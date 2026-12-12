@@ -1,9 +1,8 @@
 // Scan a list from a photo: the whiteboard fixture (tests/fixtures/whiteboard-list.jpg) is picked through the system
-// photo picker, read on the device by ML Kit, reviewed and added; then, signed in, the same photo goes through better
-// scan (the server reads it with Claude). Build first, start the local stack, then:
+// photo picker, read on the device by ML Kit, reviewed and added. Better scan (Claude on the server) is off in the app
+// (BuildConfig.BETTER_SCAN), so the review screen offers it neither signed out nor signed in. Build first, start the
+// local stack, then:
 //   ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/scan.mjs
-// Without an ANTHROPIC_API_KEY, run the server against the stub Claude API (scripts/stub-claude.mjs, which says how);
-// its answer is canned, so the better-scan score then proves the wiring, not the model.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {adb, clearText, control, installApp, screenText, launch, tapInPicker, nodes, pkg, shot, sleep, tap, typeText, waitFor, waitForControl} from './device.mjs';
@@ -80,6 +79,7 @@ if (import.meta.main) {
   step('scan the photo on the device (ML Kit)');
   await scanNewestPhoto();
   await waitFor('the subtitle', ns => control('subtitle', ns)?.text === 'Read on this phone');
+  assert.equal(control('scan_better_card'), undefined, 'no better scan offered, signed out');
   shot('scan-01-review-phone');
   const rows = await reviewRows();
   console.log('  ' + JSON.stringify(rows));
@@ -115,7 +115,7 @@ if (import.meta.main) {
   if (misread >= 0) assert.ok(control('item_rodzynki') || (adb('shell', 'input', 'swipe', '540', '700', '540', '1500', '300'), await sleep(600), control('item_rodzynki')), 'the fixed name was added');
   shot('scan-02-list-after-phone-scan');
 
-  step('better scan needs an account: sign in with the dev build test sign-in on the local stack');
+  step('signed in on the local stack (dev build test sign-in), the review still offers no better scan');
   const health = await fetch('http://127.0.0.1:4000/health').then(r => r.json()).catch(() => null);
   assert.ok(health?.ok, 'start the local server first (see the top of this file)');
   adb('reverse', 'tcp:4000', 'tcp:4000');
@@ -136,25 +136,22 @@ if (import.meta.main) {
   await waitForControl('list_row_Druga');
   tap('list_row_Druga');
   await waitForControl('scan', 10000);
-
-  step('scan the same photo, then better scan it');
   await scanNewestPhoto();
-  await waitFor('better scan offered', ns => !!control('scan_better', ns));
-  shot('scan-03-better-scan-offered');
-  tap('scan_better');
-  await waitFor('the better scan', ns => control('subtitle', ns)?.text === 'Read by Claude', 150000);
-  await waitFor('the card gone', ns => !control('scan_better_card', ns));
-  shot('scan-04-review-claude');
-  const better = await reviewRows();
-  console.log('  ' + JSON.stringify(better));
-  compare(better);
-  assert.ok(better.some(([n, q]) => n === 'OLEJ' && q === 1), 'OLEJ without its (!)');
-  assert.ok(better.some(([n, q]) => n === 'JAJKA' && q === 2), 'JAJKA as two');
-  assert.ok(better.every(([n]) => !n.includes('(') && !n.includes('!')), 'no notes left in names');
-  adb('shell', 'input', 'swipe', '540', '900', '540', '1700', '300');
+  await waitFor('the subtitle', ns => control('subtitle', ns)?.text === 'Read on this phone');
+  const review = await reviewRows(); // scrolls the whole review, so a card anywhere on it would have shown
+  assert.equal(review.length, 9, 'the same nine rows');
+  for (let i = 0; i < 3; i++) {
+    adb('shell', 'input', 'swipe', '540', '900', '540', '1700', '300'); // back to the top, where the card sat
+    await sleep(400);
+  }
+  await waitForControl('scan_photo');
+  assert.equal(control('scan_better_card'), undefined, 'no better scan offered, signed in');
+  assert.equal(control('scan_better'), undefined, 'no better scan button, signed in');
+  assert.ok(!/Claude|Better scan/i.test(screenText()), 'no mention of Claude or better scan');
+  shot('scan-03-review-signed-in');
   tap('scan_add');
   await waitFor('back on the list', ns => !!control('add_item_field', ns), 15000);
   await waitFor('nine to buy', ns => /^9 to buy/.test(control('subtitle', ns)?.text ?? ''));
-  shot('scan-05-list-after-better-scan');
+  shot('scan-04-list-signed-in');
   console.log('scan e2e passed');
 }
