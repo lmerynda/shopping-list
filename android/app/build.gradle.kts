@@ -34,12 +34,15 @@ android {
             buildConfigField("String", "API_URL", "\"http://127.0.0.1:4000\"")
             // The local stack has /api/test/login: the dev app offers it beside Google (the emulator has no Google account).
             buildConfigField("boolean", "TEST_SIGN_IN", "true")
+            // The text recognition model is in the APK (see dependencies), not fetched by Play services.
+            buildConfigField("boolean", "TEXT_MODEL_BUNDLED", "true")
         }
         create("official") {
             dimension = "channel"
             resValue("string", "app_name", "Groceries")
             buildConfigField("String", "API_URL", "\"https://api.groceries.lmerynda.com\"")
             buildConfigField("boolean", "TEST_SIGN_IN", "false")
+            buildConfigField("boolean", "TEXT_MODEL_BUNDLED", "false")
         }
     }
     // The official app's release key lives outside the repo; local.properties names its properties file
@@ -96,6 +99,11 @@ dependencies {
     implementation("androidx.credentials:credentials:1.5.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    // Scan a list from a photo: ML Kit text recognition, on the device and offline. The official app takes the model
+    // from Play services (a small APK; Play services fetches it once). The dev app bundles the same model: the emulator
+    // image has no Play Store, and Play services fetches models only through it ("Unable to bind to Phonesky").
+    "officialImplementation"("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+    "devImplementation"("com.google.mlkit:text-recognition:16.0.1")
     testImplementation("junit:junit:4.13.2")
     // android.jar's org.json is a stub on the JVM; unit tests need the real one.
     testImplementation("org.json:json:20240303")

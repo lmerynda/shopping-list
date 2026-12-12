@@ -36,6 +36,8 @@ import java.io.IOException
 sealed interface Screen {
     data object Home : Screen
     data class ListDetail(val listId: String) : Screen
+    /** Review of the items read from a photo, before they go on the list. */
+    data class Scan(val listId: String, val photoUri: String) : Screen
     data object Settings : Screen
     data object SignIn : Screen
 }

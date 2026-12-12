@@ -89,6 +89,13 @@ export function assertAppInFront(action) {
   if (!focus.includes(pkg)) throw new Error(`${action}: app not in front, stopping (${focus})`);
 }
 
+/** Taps the system photo picker the app opened (a scan); refuses when anything else is in front, like [adb]. */
+export function tapInPicker([x1, y1, x2, y2]) {
+  const focus = adbWithin(60000, 'shell', 'dumpsys window | grep -m1 mFocusedApp').trim();
+  if (!/photopicker|documentsui/.test(focus)) throw new Error(`picker tap: the photo picker is not in front, stopping (${focus})`);
+  adbWithin(60000, 'shell', 'input', 'tap', String((x1 + x2) >> 1), String((y1 + y2) >> 1));
+}
+
 function adbWithin(timeout, ...args) {
   const run = () => execFileSync(adbPath, args, {encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe']});
   try {

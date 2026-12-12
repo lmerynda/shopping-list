@@ -1,0 +1,113 @@
+package com.lmerynda.shoppinglist.scan
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
+import com.google.android.gms.common.moduleinstall.InstallStatusListener
+import com.google.android.gms.common.moduleinstall.ModuleInstall
+import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
+import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate
+import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate.InstallState
+import com.google.android.gms.tasks.Task
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.lmerynda.shoppinglist.BuildConfig
+import com.lmerynda.shoppinglist.domain.ScanLine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/** Longest side of the photo kept in memory: enough for handwriting, small enough for any phone. */
+private const val WORKING_SIDE = 2048
+
+/**
+ * Loads the photo at [uri] upright (ImageDecoder applies the EXIF rotation), scaled down to [WORKING_SIDE] at most.
+ * Throws IOException when it can't be read.
+ */
+suspend fun loadPhoto(context: Context, uri: Uri): Bitmap = withContext(Dispatchers.IO) {
+    val source = ImageDecoder.createSource(context.contentResolver, uri)
+    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+        // Software pixels: ML Kit and JPEG encoding both read them.
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        val longest = max(info.size.width, info.size.height)
+        if (longest > WORKING_SIDE) {
+            val scale = WORKING_SIDE.toFloat() / longest
+            decoder.setTargetSize((info.size.width * scale).roundToInt(), (info.size.height * scale).roundToInt())
+        }
+    }
+}
+
+/** The text reader isn't on the phone and couldn't be fetched (no connection, or Play services refused). */
+class TextReaderUnavailable : IOException("The text reader isn't on this phone yet")
+
+private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { continuation ->
+    addOnSuccessListener { continuation.resume(it) }
+    addOnFailureListener { continuation.resumeWithException(it) }
+}
+
+/**
+ * Play services fetches the recognition model on first use, not with the app (the manifest asks for it at install,
+ * which Play honours only for Play installs). Waits for it, up to [limitMillis]; throws [TextReaderUnavailable].
+ */
+private suspend fun ensureTextReader(context: Context, recognizer: com.google.mlkit.vision.text.TextRecognizer, limitMillis: Long) {
+    val modules = ModuleInstall.getClient(context)
+    if (modules.areModulesAvailable(recognizer).await().areModulesAvailable()) return
+    val installed = withTimeoutOrNull(limitMillis) {
+        suspendCancellableCoroutine { continuation ->
+            val listener = object : InstallStatusListener {
+                override fun onInstallStatusUpdated(update: ModuleInstallStatusUpdate) {
+                    val done = when (update.installState) {
+                        InstallState.STATE_COMPLETED -> true
+                        InstallState.STATE_FAILED, InstallState.STATE_CANCELED -> false
+                        else -> return
+                    }
+                    modules.unregisterListener(this)
+                    if (continuation.isActive) continuation.resume(done)
+                }
+            }
+            continuation.invokeOnCancellation { modules.unregisterListener(listener) }
+            modules.installModules(ModuleInstallRequest.newBuilder().addApi(recognizer).setListener(listener).build())
+                .addOnSuccessListener { response ->
+                    if (response.areModulesAlreadyInstalled() && continuation.isActive) {
+                        modules.unregisterListener(listener)
+                        continuation.resume(true)
+                    }
+                }
+                .addOnFailureListener { if (continuation.isActive) continuation.resume(false) }
+        }
+    }
+    if (installed != true) throw TextReaderUnavailable()
+}
+
+/**
+ * Reads the photo's text on the phone with ML Kit (Play services' Latin model, which covers Polish letters): every
+ * line, top to bottom, marked [ScanLine.cutOff] when it touches the photo's edge. In the official app the first scan
+ * may wait for Play services to fetch the model; the dev app has it bundled.
+ */
+suspend fun readLines(context: Context, photo: Bitmap): List<ScanLine> {
+    val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    try {
+        if (!BuildConfig.TEXT_MODEL_BUNDLED) ensureTextReader(context, recognizer, limitMillis = 90_000)
+        val text: Text = recognizer.process(InputImage.fromBitmap(photo, 0)).await()
+        val margin = max(4, minOf(photo.width, photo.height) / 200)
+        return text.textBlocks.flatMap { it.lines }
+            .sortedBy { it.boundingBox?.centerY() ?: 0 }
+            .map { line ->
+                val box = line.boundingBox
+                val cutOff = box != null &&
+                    (box.left <= margin || box.top <= margin || box.right >= photo.width - margin || box.bottom >= photo.height - margin)
+                ScanLine(line.text, cutOff)
+            }
+    } finally {
+        recognizer.close()
+    }
+}

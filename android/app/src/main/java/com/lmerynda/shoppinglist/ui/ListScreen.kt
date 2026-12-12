@@ -1,6 +1,12 @@
 package com.lmerynda.shoppinglist.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -100,6 +106,8 @@ fun ListScreen(
     onBack: () -> Unit,
     onGone: (deletedHere: Boolean, name: String?) -> Unit,
     onSignIn: () -> Unit,
+    /** A photo to scan for items was taken or picked (its content URI). */
+    onScanPhoto: (String) -> Unit,
 ) {
     val loaded = state as? ListState.Loaded
     var lastName by remember { mutableStateOf<String?>(null) }
@@ -128,6 +136,7 @@ fun ListScreen(
             subtitle = loaded?.let { listSubtitle(it) },
             navigation = { BackButton(onBack) },
             actions = {
+                if (loaded != null) ScanButton(onScanPhoto)
                 // The only list action is deleting, which only the owner may do.
                 if (loaded?.mine == true) {
                     Box {
@@ -214,6 +223,53 @@ fun ListScreen(
                 ) { Text("Delete") }
             },
         )
+    }
+}
+
+/** Scan a written list: take a photo with the camera app, or pick one from the phone's photos. */
+@Composable
+private fun ScanButton(onScanPhoto: (String) -> Unit) {
+    val context = LocalContext.current
+    var open by rememberSaveable { mutableStateOf(false) }
+    // Where the camera app writes the photo; kept across a rotation while the camera is open.
+    var pending by rememberSaveable { mutableStateOf<String?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        val uri = pending
+        pending = null
+        if (saved && uri != null) onScanPhoto(uri)
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) onScanPhoto(uri.toString())
+    }
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.testTag("scan")) {
+            Icon(AppIcons.Camera, contentDescription = "Scan a list from a photo")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.exposeTestTags().widthIn(min = 190.dp)) {
+            DropdownMenuItem(
+                text = { Text("Take a photo") },
+                leadingIcon = { Icon(AppIcons.Camera, null) },
+                onClick = {
+                    open = false
+                    // One photo at a time: an earlier one was read into memory already.
+                    val dir = File(context.cacheDir, "scans").apply { deleteRecursively(); mkdirs() }
+                    val file = File(dir, "scan-${System.currentTimeMillis()}.jpg")
+                    val uri = FileProvider.getUriForFile(context, context.packageName + ".scans", file)
+                    pending = uri.toString()
+                    camera.launch(uri)
+                },
+                modifier = Modifier.testTag("scan_camera"),
+            )
+            DropdownMenuItem(
+                text = { Text("Choose a photo") },
+                leadingIcon = { Icon(AppIcons.Image, null) },
+                onClick = {
+                    open = false
+                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                modifier = Modifier.testTag("scan_pick"),
+            )
+        }
     }
 }
 

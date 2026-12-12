@@ -17,7 +17,7 @@
     "start:server": "node dist-server/server/index.js",
     "test:unit": "npm run db:up && vitest run",
     "test:e2e": "bash scripts/run-e2e.sh",
-    "test:android": "node --test android/e2e/device.test.mjs && node android/e2e/local.mjs && node android/e2e/sync.mjs && node android/e2e/members.mjs"
+    "test:android": "node --test android/e2e/device.test.mjs && node android/e2e/local.mjs && node android/e2e/sync.mjs && node android/e2e/members.mjs && node android/e2e/scan.mjs"
   },
   "keywords": [],
   "author": "",

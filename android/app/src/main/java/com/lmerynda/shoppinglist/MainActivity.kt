@@ -49,6 +49,10 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import com.lmerynda.shoppinglist.ui.SignInViewModel
+import com.lmerynda.shoppinglist.ui.ScanPhase
+import com.lmerynda.shoppinglist.ui.ScanScreen
+import com.lmerynda.shoppinglist.ui.ScanViewModel
+import androidx.compose.ui.platform.LocalContext
 import com.lmerynda.shoppinglist.ui.exposeTestTags
 
 /** Holds the one database, sync engine and repository for the process. */
@@ -176,6 +180,26 @@ private fun ScreenContent(screen: Screen, app: AppViewModel, repository: Reposit
                     }
                 },
                 onSignIn = { app.open(Screen.SignIn) },
+                onScanPhoto = { app.open(Screen.Scan(screen.listId, it)) },
+            )
+        }
+        is Screen.Scan -> {
+            val application = LocalContext.current.applicationContext as Application
+            val vm: ScanViewModel = viewModel(key = "scan-${screen.listId}-${screen.photoUri}") {
+                ScanViewModel(application, repository, screen.listId, screen.photoUri)
+            }
+            val state by vm.state.collectAsStateWithLifecycle()
+            LaunchedEffect(state.phase) {
+                if (state.phase == ScanPhase.Added && app.backStack.lastOrNull() == screen) app.back()
+            }
+            ScanScreen(
+                state = state,
+                onRename = vm::rename,
+                onQuantity = vm::setQuantity,
+                onRemove = vm::remove,
+                onAddLine = vm::addLine,
+                onAddAll = vm::addAll,
+                onBack = { app.back() },
             )
         }
         Screen.Settings -> {

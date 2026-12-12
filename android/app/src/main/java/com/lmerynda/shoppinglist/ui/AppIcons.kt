@@ -61,6 +61,10 @@ object AppIcons {
     )
     val CloudOff = icon("cloudOff", "M7 18h10a4 4 0 0 0 1.5-7.7A6 6 0 0 0 7.2 8.3 5 5 0 0 0 7 18Z", "M4 4l16 16")
     val Basket = icon("basket", "M4 10h16l-1.6 9.2a2 2 0 0 1-2 1.8H7.6a2 2 0 0 1-2-1.8L4 10Z", "M8 10l3-6M16 10l-3-6M9.5 14v3M14.5 14v3")
+    // A camera with its lens: scanning a written list.
+    val Camera = icon("camera", "M4 8.5A1.5 1.5 0 0 1 5.5 7H8l1.5-2.5h5L16 7h2.5A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5Z", circle(12f, 12.5f, 3.5f))
+    val Image = icon("image", rect(3f, 5f, 18f, 14f, 2f), "m3 16 5-5 4 4 3-3 6 6", dot(15.5f, 9f, 1.2f))
+    val Minus = icon("minus", "M5 12h14")
     val Email = icon("email", rect(3f, 5f, 18f, 14f, 2f), "m3 7 9 6 9-6")
 
     private val categories = mapOf(

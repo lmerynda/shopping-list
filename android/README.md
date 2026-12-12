@@ -7,7 +7,8 @@ Kotlin + Jetpack Compose client for the shopping-list backend, with the PWA's fe
 - `db/`: Room entities (`lists`, `items`, `kv`) and the `Repository`. Every user action is one transaction that marks the row dirty.
 - `domain/`: category inference, sorting and suggestion ranking, ported from `src/lib/` and checked against `app/src/test/resources/name-fixture.json`. Regenerate the fixture with `npx tsx android/tools/gen-name-fixture.mjs` after changing `src/lib/categories.ts`.
 - `sync/`: `SyncApi` (REST over OkHttp), `SyncMerge` (pure merge decisions), `SyncEngine` (push, pull, account-wide WebSocket, network callback, WorkManager job, sign-in and sign-out).
-- `ui/`: Home, List, Settings and Sign-in screens, plus the PWA palette in light and dark.
+- `scan/`: reading a photo of a written list with ML Kit text recognition, on the device; `domain/ScanCleanup.kt` turns the lines into items (notes such as "(!)" dropped, "2x" read as a quantity). The official app takes the model from Play services; the dev app bundles it, because the emulator image has no Play Store and Play services fetches models only through it.
+- `ui/`: Home, List, Scan review, Settings and Sign-in screens, plus the PWA palette in light and dark.
 
 ## Dev and official
 
@@ -69,6 +70,7 @@ The emulator registers with every adb server on the PC. Another project's harnes
   - the partner's delete removes the list from the member's screen with "… was deleted by its owner", leaving no unsynced rows;
   - sign-out always asks; with an unsynced edit it says what will be lost and offers "Sign out anyway"; Cancel keeps the account; signing out empties the item dictionary;
   - signing in again in the same app run stays on the sign-in screen.
+- Scan e2e, no server needed: `ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/scan.mjs`. It puts `tests/fixtures/whiteboard-list.jpg` in the gallery, picks it in the system photo picker, checks the review (one row per line, "(!)" gone, "JAJKA 2x" as 2), fixes a misread name, steps a quantity, and adds the items. It prints how many of the nine items the model read right; that is the model's score, not asserted.
 - Everything above in one go, local stack running: `ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 npm run test:android`.
 
 Typing goes through `adb shell input text`, which drops characters from long strings, so `typeText` sends 8 characters at a time and checks each piece. Compose fields ignore `KEYCODE_MOVE_END`, so `clearText` deletes in both directions. uiautomator lists only what is on screen, so the tests close the keyboard before looking for rows it covers.
