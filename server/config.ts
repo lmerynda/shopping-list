@@ -52,4 +52,6 @@ export const config = {
   // /api/test/* exist only when the server is started with --test-routes (npm run dev:server and the test
   // stacks); production's start command never passes it.
   testRoutes: process.argv.includes("--test-routes"),
+  // "Better scan" (POST /api/scan) calls Claude with this key; without it the route answers 503. Server-side only.
+  anthropicApiKey: normalizeEnvValue(process.env.ANTHROPIC_API_KEY),
 };

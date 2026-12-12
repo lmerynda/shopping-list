@@ -4,6 +4,8 @@ import { WebSocketServer } from "ws";
 import { config } from "./config.js";
 import { verifyGoogleIdToken } from "./google.js";
 import { AppStore } from "./store.js";
+import Anthropic from "@anthropic-ai/sdk";
+import { createScanReader, SCAN_MAX_BYTES, SCAN_MEDIA_TYPES, ScanRefused, type ScanMediaType } from "./scan.js";
 import {
   addItemSchema,
   createListSchema,
@@ -304,6 +306,36 @@ app.get("/api/sync/changes", requireUser, async (req, res) => {
   const userId = (req as express.Request & { userId: number }).userId;
   res.json(await store.getChanges(userId, parsed.data.since, parsed.data.limit));
 });
+
+// Better scan: the photo goes up as the request body (image/jpeg, png or webp), the items come back as JSON.
+const readListPhoto = config.anthropicApiKey ? createScanReader(new Anthropic({ apiKey: config.anthropicApiKey })) : null;
+
+app.post(
+  "/api/scan",
+  requireUser,
+  express.raw({ type: [...SCAN_MEDIA_TYPES], limit: SCAN_MAX_BYTES }),
+  async (req, res) => {
+    if (!readListPhoto) {
+      res.status(503).json({ error: "Better scan isn't set up on this server" });
+      return;
+    }
+    const mediaType = req.header("content-type")?.split(";")[0].trim() as ScanMediaType | undefined;
+    if (!mediaType || !SCAN_MEDIA_TYPES.includes(mediaType) || !Buffer.isBuffer(req.body) || req.body.length === 0) {
+      res.status(415).json({ error: "Send the photo as image/jpeg, image/png or image/webp" });
+      return;
+    }
+    try {
+      res.json({ items: await readListPhoto(req.body, mediaType) });
+    } catch (error) {
+      if (error instanceof ScanRefused) {
+        res.status(422).json({ error: "This photo couldn't be read" });
+        return;
+      }
+      console.error("better scan failed", error instanceof Error ? error.message : error);
+      res.status(502).json({ error: "Better scan failed" });
+    }
+  },
+);
 
 const store = new AppStore({ connectionString: config.databaseUrl });
 
