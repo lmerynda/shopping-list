@@ -109,10 +109,24 @@ function broadcastLists(listIds: string[]) {
 }
 
 wss.on("connection", async (ws, req) => {
+  // Registered before any await: a malformed frame or a reset socket emits `error`, and an `error` event with
+  // no listener throws and kills the process. ws closes the socket itself after emitting it.
+  ws.on("error", (error) => {
+    console.warn("websocket error:", error.message);
+  });
+
   const url = new URL(req.url ?? "", "http://localhost");
   const token = url.searchParams.get("token") ?? undefined;
   const listId = url.searchParams.get("listId");
-  const userId = await store.getUserIdFromToken(token);
+  let userId: number | null;
+  try {
+    userId = await store.getUserIdFromToken(token);
+  } catch (error) {
+    // A database outage during connect would otherwise be an unhandled rejection, which also exits Node.
+    console.error("websocket token lookup failed", error);
+    ws.close();
+    return;
+  }
 
   if (!userId) {
     ws.close();
@@ -126,6 +140,12 @@ wss.on("connection", async (ws, req) => {
       ws.close();
       return;
     }
+  }
+
+  // The socket may have failed or closed during the lookups above; its `close` has fired already, so adding it
+  // now would leave a dead client in the set for good.
+  if (ws.readyState !== ws.OPEN) {
+    return;
   }
 
   const client = { ws, userId, listId };
