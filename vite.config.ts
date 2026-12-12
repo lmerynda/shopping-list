@@ -7,6 +7,8 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: "./tests/setup.ts",
+    // Creating or dropping a test database on the shared local Postgres container takes 3-6 s; 10 s hooks tripped at random.
+    hookTimeout: 60_000,
     // android/e2e/*.test.mjs are node:test files (npm run test:android), not vitest suites.
     exclude: ["tests/e2e/**", "node_modules/**", "android/**"],
   },
