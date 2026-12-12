@@ -215,9 +215,9 @@ class SyncEngine(
 
     /**
      * Fetches default sharing now (the New list dialog, so a list isn't shared with someone removed on the web a moment
-     * ago). Offline, or with a local edit waiting, the phone's copy stands.
+     * ago). Offline, or with a local edit waiting, the phone's copy stands. Returns whether the copy is fresh from the
+     * server (false: the phone's saved copy stands).
      */
-    /** Returns whether the copy is fresh from the server (false: the phone's saved copy stands). */
     suspend fun refreshShareSettings(): Boolean {
         val token = dao.kv(Kv.TOKEN) ?: return true
         if (dao.kv(Kv.SESSION_LOST) != null || dao.kv(Kv.SHARES_DIRTY) != null) return false
