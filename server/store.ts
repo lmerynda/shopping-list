@@ -2,8 +2,9 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import pg from "pg";
 import { DEFAULT_CATEGORIES, inferDefaultCategory, normalizeItemName, sortCategories } from "../src/lib/categories.js";
 import { ITEM_CATALOG } from "../src/lib/itemCatalog.js";
+import { spellItemName } from "../src/lib/itemSpelling.js";
 import type { ItemSuggestion, SessionPayload, ShoppingListState, ShoppingListSummary } from "../src/lib/types.js";
-import { runMigrations } from "./migrate.js";
+import { runMigrations, WRITE_LOCK } from "./migrate.js";
 import type { SyncPush } from "./schema.js";
 
 // Each use extends a session, so anyone who opens the app within a year never signs in again.
@@ -11,9 +12,6 @@ export const SESSION_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 
 type Queryable = Pick<pg.PoolClient, "query">;
 
-// Every list and item write runs under this lock, so change versions are handed out in commit order and
-// a client reading the changes feed can never skip a version that commits late.
-const WRITE_LOCK = 7_406_001;
 
 type UserRecord = {
   id: number;
@@ -152,6 +150,11 @@ export function watchIdleClientErrors(pool: pg.Pool) {
 
 function hashToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
+}
+
+/** The keys an item is found under: its spelled name's, and the name as typed when that differs ("Maka" before "Mąka"). */
+function nameKeys(typed: string, spelled: string): string[] {
+  return [...new Set([normalizeItemName(spelled), normalizeItemName(typed)])];
 }
 
 function now(): string {
@@ -415,29 +418,31 @@ export class AppStore {
   }
 
   /**
-   * Adds an item (the PWA). A list holds one item per name: when the name is there already, that item is used (put
-   * back to buy if it was checked) and the request's id is kept as a tombstone, so a retried request finds it and
-   * changes nothing, even after someone checked the item again meanwhile.
+   * Adds an item (the PWA). The name is stored in the dictionary's spelling (spellItemName: "Maka" as "Mąka"). A list
+   * holds one item per name: when the name is there already, as spelled or as typed (a "Maka" stored before the
+   * spelling rule), that item is used (put back to buy, in the new spelling, if it was checked) and the request's id is
+   * kept as a tombstone, so a retried request finds it and changes nothing, even after someone checked the item again
+   * meanwhile.
    */
   async addListItem(userId: number, listId: string, itemId: string, name: string) {
     return this.write(async (db) => {
       await this.ensureListAccess(userId, listId, db);
       const timestamp = now();
-      const trimmed = name.trim();
-      const normalized = normalizeItemName(trimmed);
+      const typed = name.trim();
+      const trimmed = spellItemName(typed);
+      const keys = nameKeys(typed, trimmed);
       const retried = await db.query("SELECT 1 FROM items WHERE id = $1", [itemId]);
       if (retried.rowCount) {
-        return (await this.namesake(db, listId, normalized))?.id ?? itemId;
+        return (await this.namesake(db, listId, keys))?.id ?? itemId;
       }
       await this.recordItemHistory(db, userId, listId, trimmed, timestamp);
-      const existing = await this.namesake(db, listId, normalized);
+      const existing = await this.namesake(db, listId, keys);
       if (existing) {
         if (existing.status === "completed") {
-          await db.query("UPDATE items SET status = 'active', completed_at = NULL, name = $2, updated_at = $3 WHERE id = $1", [
-            existing.id,
-            trimmed,
-            timestamp,
-          ]);
+          await db.query(
+            "UPDATE items SET status = 'active', completed_at = NULL, name = $2, normalized_name = $3, category_key = $4, updated_at = $5 WHERE id = $1",
+            [existing.id, trimmed, normalizeItemName(trimmed), this.resolveCategory(trimmed), timestamp],
+          );
         }
         await this.insertItemRow(db, {
           id: itemId, listId, name: trimmed, status: "active", createdAt: timestamp, updatedAt: timestamp, completedAt: null,
@@ -453,12 +458,15 @@ export class AppStore {
     });
   }
 
-  /** The list's live item with this name: the one to buy if there is one, else the most recently changed. */
-  private async namesake(db: Queryable, listId: string, normalized: string) {
+  /**
+   * The list's live item under any of these normalized names: the one to buy if there is one, else the most recently
+   * changed.
+   */
+  private async namesake(db: Queryable, listId: string, normalized: string[]) {
     const found = await db.query<{ id: string; status: "active" | "completed"; updated_at: Date | string }>(
       `
         SELECT id, status, updated_at FROM items
-        WHERE list_id = $1 AND normalized_name = $2 AND deleted_at IS NULL
+        WHERE list_id = $1 AND normalized_name = ANY($2::text[]) AND deleted_at IS NULL
         ORDER BY (status = 'active') DESC, updated_at DESC
         LIMIT 1
       `,
@@ -475,6 +483,7 @@ export class AppStore {
       completedAt: string | null; deletedAt: string | null; mergedInto: string | null;
     },
   ) {
+    const name = spellItemName(row.name);
     await db.query(
       `
         INSERT INTO items (id, list_id, name, normalized_name, category_key, status, created_at, updated_at, completed_at, deleted_at, merged_into)
@@ -482,14 +491,14 @@ export class AppStore {
         ON CONFLICT (id) DO NOTHING
       `,
       [
-        row.id, row.listId, row.name, normalizeItemName(row.name), this.resolveCategory(row.name), row.status, row.createdAt,
+        row.id, row.listId, name, normalizeItemName(name), this.resolveCategory(name), row.status, row.createdAt,
         row.updatedAt, row.completedAt, row.deletedAt, row.mergedInto,
       ],
     );
   }
 
   private async recordItemHistory(db: Queryable, userId: number, listId: string, name: string, timestamp: string) {
-    const displayName = name.trim();
+    const displayName = spellItemName(name.trim());
     const normalized = normalizeItemName(displayName);
     if (!normalized) return;
 
@@ -604,7 +613,7 @@ export class AppStore {
       }
       await this.ensureListAccess(userId, item.listid, db);
 
-      const nextName = patch.name?.trim() || item.name;
+      const nextName = spellItemName(patch.name?.trim() || item.name);
       const nextStatus = patch.status ?? item.status;
       const completedAt = nextStatus === "completed" ? toIsoString(item.completedat) ?? now() : null;
       await db.query(
@@ -712,7 +721,8 @@ export class AppStore {
           items.push({ id: item.id, gone: true });
           continue;
         }
-        const name = item.name.trim();
+        const typed = item.name.trim();
+        const name = spellItemName(typed);
         const normalized = normalizeItemName(name);
         const updatedAt = clamp(item.updatedAt);
         const completedAt = item.status === "completed" ? clamp(item.completedAt ?? item.updatedAt) : null;
@@ -721,15 +731,12 @@ export class AppStore {
           // One item per name: a new item whose name is on the list already merges into that item and is stored as a
           // tombstone. The newer edit decides the state, so an older offline add can't undo a partner's later check,
           // and two offline check-offs of one name leave one checked item.
-          const same = await this.namesake(db, item.listId, normalized);
+          const same = await this.namesake(db, item.listId, nameKeys(typed, name));
           if (same && Date.parse(updatedAt) > same.updatedAt) {
-            await db.query("UPDATE items SET status = $2, completed_at = $3, name = $4, updated_at = $5 WHERE id = $1", [
-              same.id,
-              item.status,
-              completedAt,
-              name,
-              updatedAt,
-            ]);
+            await db.query(
+              "UPDATE items SET status = $2, completed_at = $3, name = $4, normalized_name = $5, category_key = $6, updated_at = $7 WHERE id = $1",
+              [same.id, item.status, completedAt, name, normalized, this.resolveCategory(name), updatedAt],
+            );
           }
           await this.insertItemRow(db, {
             id: item.id, listId: item.listId, name, status: item.status, createdAt: clamp(item.createdAt), updatedAt, completedAt,

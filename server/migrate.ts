@@ -1,10 +1,26 @@
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type pg from "pg";
+import { respellItemNames } from "./migrations/009_respell_item_names.js";
 
 type Queryable = {
   query<Result = unknown>(text: string, values?: unknown[]): Promise<{ rows: Result[] }>;
 };
+
+/**
+ * Every list and item write runs under this lock (AppStore), so change versions are handed out in commit order and a
+ * client reading the changes feed can never skip a version that commits late. Migrations take it too, so they never
+ * interleave with a running server's writes.
+ */
+export const WRITE_LOCK = 7_406_001;
+
+/**
+ * Migrations that need the app's own code (the item spelling), run in name order among the SQL files. Each is
+ * recorded in schema_migrations under its name, like a file, and runs once in its own transaction.
+ */
+export type CodeMigrations = Record<string, (db: Queryable) => Promise<void>>;
+export const CODE_MIGRATIONS: CodeMigrations = { "009_respell_item_names": respellItemNames };
 
 const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), "migrations");
 const HOUSEHOLDS_TO_LISTS_MIGRATION = "003_migrate_households_to_lists.sql";
@@ -22,7 +38,20 @@ async function hasCurrentListSchema(db: Queryable) {
   }
 }
 
-export async function runMigrations(db: Queryable) {
+/**
+ * Applies the migrations not yet recorded, on one connection, so each one's BEGIN, statements and COMMIT (or ROLLBACK)
+ * are one transaction.
+ */
+export async function runMigrations(pool: pg.Pool, codeMigrations: CodeMigrations = CODE_MIGRATIONS) {
+  const client = await pool.connect();
+  try {
+    await applyMigrations(client, codeMigrations);
+  } finally {
+    client.release();
+  }
+}
+
+async function applyMigrations(db: Queryable, codeMigrations: CodeMigrations) {
   await db.query(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version TEXT PRIMARY KEY,
@@ -30,8 +59,7 @@ export async function runMigrations(db: Queryable) {
     )
   `);
 
-  const migrationFiles = (await readdir(MIGRATIONS_DIR))
-    .filter((filename) => filename.endsWith(".sql"))
+  const migrationFiles = [...(await readdir(MIGRATIONS_DIR)).filter((filename) => filename.endsWith(".sql")), ...Object.keys(codeMigrations)]
     .sort();
 
   for (const filename of migrationFiles) {
@@ -60,10 +88,13 @@ export async function runMigrations(db: Queryable) {
       continue;
     }
 
-    const sql = await readFile(join(MIGRATIONS_DIR, filename), "utf8");
+    const code = Object.hasOwn(codeMigrations, filename) ? codeMigrations[filename] : null;
+    const sql = code ? null : await readFile(join(MIGRATIONS_DIR, filename), "utf8");
     await db.query("BEGIN");
     try {
-      await db.query(sql);
+      await db.query("SELECT pg_advisory_xact_lock($1)", [WRITE_LOCK]);
+      if (code) await code(db);
+      else await db.query(sql!);
       if (existing.rows.length === 0) {
         await db.query("INSERT INTO schema_migrations (version) VALUES ($1)", [filename]);
       }
