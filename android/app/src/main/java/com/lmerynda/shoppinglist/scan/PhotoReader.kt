@@ -37,9 +37,10 @@ private const val WORKING_SIDE = 2048
 private const val UPLOAD_SIDE = 1568
 
 /**
- * Where the camera writes a scan photo: the app's own external files (no storage permission), so the last photo of a field
- * scan can be pulled from any build, the official release app included, with
- * `adb pull /sdcard/Android/data/<applicationId>/files/scans/`. Shared through the FileProvider in res/xml/scan_paths.xml.
+ * Where the camera writes a scan photo and every scan's raw reading goes ([saveScanReading]): the app's own external
+ * files (no storage permission), so the last photo of a field scan and what ML Kit read from it can be pulled from any
+ * build, the official release app included, with `adb pull /sdcard/Android/data/<applicationId>/files/scans/`. Shared
+ * through the FileProvider in res/xml/scan_paths.xml, whose authority is `<applicationId>.scans`.
  */
 fun scanPhotoDir(context: Context): File = checkNotNull(context.getExternalFilesDir("scans")) { "shared storage is not mounted" }
 
@@ -105,14 +106,15 @@ private suspend fun ensureTextReader(context: Context, recognizer: com.google.ml
 /**
  * Reads the photo's text on the phone with ML Kit (Play services' Latin model, which covers Polish letters): every
  * line, top to bottom, marked [ScanLine.cutOff] when it touches the photo's edge. In the official app the first scan
- * may wait for Play services to fetch the model; the dev app has it bundled.
+ * may wait for Play services to fetch the model; the dev app has it bundled. The raw reading is logged and saved in
+ * [scanPhotoDir], beside the camera photo when [photoUri] is one ([recordReading]).
  */
-suspend fun readLines(context: Context, photo: Bitmap): List<ScanLine> {
+suspend fun readLines(context: Context, photo: Bitmap, photoUri: Uri): List<ScanLine> {
     val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     try {
         if (!BuildConfig.TEXT_MODEL_BUNDLED) ensureTextReader(context, recognizer, limitMillis = 90_000)
         val text: Text = recognizer.process(InputImage.fromBitmap(photo, 0)).await()
-        logReading(photo, text)
+        recordReading(context, photoUri, photo, text)
         return text.textBlocks.flatMap { it.lines }
             .sortedBy { it.boundingBox?.centerY() ?: 0 }
             .map { line ->
@@ -125,11 +127,12 @@ suspend fun readLines(context: Context, photo: Bitmap): List<ScanLine> {
 }
 
 /**
- * Logs what ML Kit read, one JSON line per photo (tag ScanReading), in every build: every line with its text, box and
- * confidence, nothing else. A list misread in the field, even by the official release app, becomes a test fixture from
- * `adb logcat -d -s ScanReading` plus the camera photo (see [scanPhotoDir]).
+ * Logs what ML Kit read, one JSON line per photo (tag ScanReading), in every build, and saves the same JSON in
+ * [scanPhotoDir] ([saveScanReading]): every line with its text, box and confidence, nothing else. A list misread in
+ * the field, even by the official release app, becomes a test fixture from one `adb pull` of that folder; the log line
+ * alone rolls out of a phone's log buffer within minutes.
  */
-private fun logReading(photo: Bitmap, text: Text) {
+private suspend fun recordReading(context: Context, photoUri: Uri, photo: Bitmap, text: Text) {
     val lines = org.json.JSONArray()
     for (line in text.textBlocks.flatMap { it.lines }) {
         val box = line.boundingBox
@@ -140,7 +143,17 @@ private fun logReading(photo: Bitmap, text: Text) {
                 .put("confidence", line.confidence.toDouble()),
         )
     }
-    Log.i("ScanReading", org.json.JSONObject().put("width", photo.width).put("height", photo.height).put("lines", lines).toString())
+    val json = org.json.JSONObject().put("width", photo.width).put("height", photo.height).put("lines", lines).toString()
+    Log.i("ScanReading", json)
+    val cameraPhoto = photoUri.authority == context.packageName + ".scans"
+    withContext(Dispatchers.IO) {
+        try {
+            saveScanReading(scanPhotoDir(context), if (cameraPhoto) photoUri.lastPathSegment else null, json, System.currentTimeMillis())
+        } catch (error: Exception) {
+            // The reading is a field-debugging aid: full or unmounted storage must not fail the scan.
+            Log.w("ScanReading", "reading not saved", error)
+        }
+    }
 }
 
 /** The photo as a JPEG for a better scan, scaled to [UPLOAD_SIDE] at most. */

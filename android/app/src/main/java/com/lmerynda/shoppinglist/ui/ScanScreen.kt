@@ -158,7 +158,7 @@ class ScanViewModel(
             _state.update { it.copy(photo = photo) }
             try {
                 val vocabulary = ScanVocabulary(scanOwnItems(repository.dictionary.first(), repository.history.first()))
-                show(checkScannedItems(cleanScannedLines(readLines(app, photo)), vocabulary), ScanSource.PHONE)
+                show(checkScannedItems(cleanScannedLines(readLines(app, photo, Uri.parse(photoUri))), vocabulary), ScanSource.PHONE)
             } catch (error: TextReaderUnavailable) {
                 _state.update { it.copy(phase = ScanPhase.Failed("The text reader is still downloading. Stay online and try again in a minute.")) }
             } catch (error: Exception) {
