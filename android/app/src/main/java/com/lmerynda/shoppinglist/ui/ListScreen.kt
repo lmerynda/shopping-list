@@ -87,6 +87,7 @@ import com.lmerynda.shoppinglist.db.ItemEntity
 import com.lmerynda.shoppinglist.domain.Suggestion
 import com.lmerynda.shoppinglist.domain.ITEM_NAME_MAX
 import com.lmerynda.shoppinglist.domain.validItemName
+import com.lmerynda.shoppinglist.scan.scanPhotoDir
 import com.lmerynda.shoppinglist.sync.SyncEngine
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -252,7 +253,7 @@ private fun ScanButton(onScanPhoto: (String) -> Unit) {
                 onClick = {
                     open = false
                     // One photo at a time: an earlier one was read into memory already.
-                    val dir = File(context.cacheDir, "scans").apply { deleteRecursively(); mkdirs() }
+                    val dir = scanPhotoDir(context).apply { deleteRecursively(); mkdirs() }
                     val file = File(dir, "scan-${System.currentTimeMillis()}.jpg")
                     val uri = FileProvider.getUriForFile(context, context.packageName + ".scans", file)
                     pending = uri.toString()

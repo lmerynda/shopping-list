@@ -6,7 +6,7 @@ import org.junit.Test
 
 /**
  * The whole phone pipeline (rows joined, cleanup, dictionary check) on what ML Kit really read from the fixture photos
- * on the emulator (resources/scan-readings, logged by debug builds under the tag ScanReading). marker-board-contrast and
+ * on the emulator (resources/scan-readings, logged by the app under the tag ScanReading). marker-board-contrast and
  * -sharp are readings of the board before its BATERIE AA line, run through a grayscale-and-contrast filter: they read no
  * better than the photo itself, so the app doesn't filter photos.
  */

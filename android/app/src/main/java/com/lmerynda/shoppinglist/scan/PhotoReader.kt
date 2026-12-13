@@ -23,6 +23,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -34,6 +35,13 @@ private const val WORKING_SIDE = 2048
 
 /** Longest side sent for a better scan: the most a Claude vision model uses before it scales down itself. */
 private const val UPLOAD_SIDE = 1568
+
+/**
+ * Where the camera writes a scan photo: the app's own external files (no storage permission), so the last photo of a field
+ * scan can be pulled from any build, the official release app included, with
+ * `adb pull /sdcard/Android/data/<applicationId>/files/scans/`. Shared through the FileProvider in res/xml/scan_paths.xml.
+ */
+fun scanPhotoDir(context: Context): File = checkNotNull(context.getExternalFilesDir("scans")) { "shared storage is not mounted" }
 
 /**
  * Loads the photo at [uri] upright (ImageDecoder applies the EXIF rotation), scaled down to [WORKING_SIDE] at most.
@@ -104,7 +112,7 @@ suspend fun readLines(context: Context, photo: Bitmap): List<ScanLine> {
     try {
         if (!BuildConfig.TEXT_MODEL_BUNDLED) ensureTextReader(context, recognizer, limitMillis = 90_000)
         val text: Text = recognizer.process(InputImage.fromBitmap(photo, 0)).await()
-        if (BuildConfig.DEBUG) logReading(photo, text)
+        logReading(photo, text)
         return text.textBlocks.flatMap { it.lines }
             .sortedBy { it.boundingBox?.centerY() ?: 0 }
             .map { line ->
@@ -117,8 +125,9 @@ suspend fun readLines(context: Context, photo: Bitmap): List<ScanLine> {
 }
 
 /**
- * Debug builds log what ML Kit read, one JSON line per photo (tag ScanReading): every line with its box and confidence,
- * so a misread list can be turned into a test fixture (`adb logcat -d -s ScanReading`).
+ * Logs what ML Kit read, one JSON line per photo (tag ScanReading), in every build: every line with its text, box and
+ * confidence, nothing else. A list misread in the field, even by the official release app, becomes a test fixture from
+ * `adb logcat -d -s ScanReading` plus the camera photo (see [scanPhotoDir]).
  */
 private fun logReading(photo: Bitmap, text: Text) {
     val lines = org.json.JSONArray()

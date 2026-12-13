@@ -19,7 +19,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- Photos taken for a scan are written to cache/scans/ and handed to the camera app through this provider. -->
+        <!-- Photos taken for a scan are written to the app's external files/scans/ (scanPhotoDir) and handed to the camera app through this provider. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.scans"
