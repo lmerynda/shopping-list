@@ -61,6 +61,7 @@ import com.lmerynda.shoppinglist.domain.ScannedItem
 import com.lmerynda.shoppinglist.domain.checkScannedItems
 import com.lmerynda.shoppinglist.domain.cleanScannedLines
 import com.lmerynda.shoppinglist.domain.listName
+import com.lmerynda.shoppinglist.domain.scanOwnItems
 import com.lmerynda.shoppinglist.domain.validItemName
 import com.lmerynda.shoppinglist.scan.loadPhoto
 import com.lmerynda.shoppinglist.scan.TextReaderUnavailable
@@ -156,7 +157,7 @@ class ScanViewModel(
             }
             _state.update { it.copy(photo = photo) }
             try {
-                val vocabulary = ScanVocabulary(repository.dictionary.first().map { it.name })
+                val vocabulary = ScanVocabulary(scanOwnItems(repository.dictionary.first(), repository.history.first()))
                 show(checkScannedItems(cleanScannedLines(readLines(app, photo)), vocabulary), ScanSource.PHONE)
             } catch (error: TextReaderUnavailable) {
                 _state.update { it.copy(phase = ScanPhase.Failed("The text reader is still downloading. Stay online and try again in a minute.")) }

@@ -27,6 +27,27 @@ class ScanOwnItemsTest {
     private val builtIn = ScanVocabulary(emptyList())
 
     @Test
+    fun ownItemsAreTheDictionaryAndEveryNameOnTheSyncedLists() {
+        // Maka was added on this phone; Cebula and Rodzynki came in by sync (the PWA, another member), so they are on
+        // the lists but not in the device's dictionary.
+        val dictionary = listOf(DictionaryEntry("Maka", "maka", 3, "2026-12-10T10:00:00Z"))
+        val onLists = listOf(
+            HistoryRow("a", "cebula", "cebula", "2026-12-01T10:00:00Z"),
+            HistoryRow("b", "Cebula", "cebula", "2026-12-12T10:00:00Z"),
+            HistoryRow("a", "Rodzynki", "rodzynki", "2026-12-02T10:00:00Z"),
+            HistoryRow("a", "mąka", "mąka", "2026-12-13T10:00:00Z"),
+        )
+        val own = scanOwnItems(dictionary, onLists)
+        assertEquals(listOf("Maka", "mąka", "Cebula", "Rodzynki", "cebula"), own)
+        val vocabulary = ScanVocabulary(own)
+        assertEquals("Maka", vocabulary.match("MAKA")?.word) // the dictionary's spelling
+        assertEquals("Cebula", vocabulary.match("EDUA")?.word) // the newest spelling on a list
+        assertEquals("Rodzynki", vocabulary.match("yodynki")?.word)
+        assertTrue(vocabulary.match("yodynki")!!.ownItem)
+        assertEquals(emptyList<String>(), scanOwnItems(emptyList(), emptyList()))
+    }
+
+    @Test
     fun theListIsAHundredDistinctItems() {
         assertEquals(100, SHOPPER_ITEMS.size)
         assertEquals(100, SHOPPER_ITEMS.map { foldForMatch(it) }.toSet().size)

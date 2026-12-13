@@ -254,3 +254,12 @@ fun tidyCase(read: String): String {
         else -> read
     }
 }
+
+/**
+ * The shopper's own items a scan is checked against: the device's item dictionary (every name added on this device
+ * since sign-in, kept when its list goes; see `ItemHistoryEntity`) and every name on the lists synced to it, checked or
+ * not, which brings in what was added in the PWA, on another device or by a list's other members. The dictionary's
+ * spelling comes first; [ScanVocabulary] keeps one entry per folded name.
+ */
+fun scanOwnItems(dictionary: List<DictionaryEntry>, onLists: List<HistoryRow>): List<String> =
+    dictionary.map { it.name } + onLists.sortedByDescending { it.updatedAt }.map { it.name }
