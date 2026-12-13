@@ -223,4 +223,14 @@ class ScanOwnItemsTest {
             checkScannedItems(listOf(ScannedItem("SMIETANA", 1)), own).single().check,
         )
     }
+
+    @Test
+    fun oneItemInTwoSpellingsCountsOnceSoItDoesntTieWithItself() {
+        // After the device's dictionary is respelled, own items hold "Cukier" and "Mąka" from it and "Cukeir" and
+        // "Maka" still on a synced list: a far "CuuER" must still snap.
+        val own = ScanVocabulary(listOf("Cukier", "Mąka", "Seler", "Cukeir", "Maka", "Rodzynki"))
+        val items = checkScannedItems(listOf("CuuER", "MAKA", "rodunki").map { ScannedItem(it, 1) }, own)
+        assertEquals(listOf("Cukier", "Mąka", "Rodzynki"), items.map { it.item.name })
+        assertEquals(listOf("CuuER", "MAKA", "rodunki"), items.map { (it.check as ScanCheck.Snapped).read })
+    }
 }

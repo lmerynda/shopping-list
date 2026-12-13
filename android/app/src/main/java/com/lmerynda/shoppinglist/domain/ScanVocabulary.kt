@@ -134,10 +134,14 @@ data class VocabularyMatch(val word: String, val similarity: Double, val ownItem
  *    The reading is then that word, not a looser own item. A tie goes to the own item.
  */
 class ScanVocabulary(ownItems: List<String>, words: List<String> = GROCERY_WORDS) {
+    /**
+     * One entry per item: names that are one item in two spellings ([spellItemName]: the respelled dictionary's
+     * "Cukier" and a list's "Cukeir", "Mąka" and "Maka") count once, the first given, so they don't tie with each other.
+     */
     private val entries: List<Pair<String, Boolean>> = run {
         val seen = HashSet<String>()
         (ownItems.map { it.trim() to true } + words.map { it to false })
-            .filter { (word, _) -> foldForMatch(word).isNotEmpty() && seen.add(foldForMatch(word)) }
+            .filter { (word, _) -> foldForMatch(word).isNotEmpty() && seen.add(foldForMatch(spellItemName(word))) }
     }
     private val own = entries.filter { it.second }
     private val dictionary = entries.filter { !it.second }
