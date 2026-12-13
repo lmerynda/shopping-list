@@ -14,7 +14,8 @@ package com.lmerynda.shoppinglist.domain
  * "BATERIE AA") is kept as written; and when a swap fits two dictionary words neither is taken.
  *
  * Used by the scan, after a reading is settled, and by [com.lmerynda.shoppinglist.db.Repository] for every name it
- * stores, so the device's item dictionary keeps one spelling per item.
+ * stores, so the device's item dictionary keeps one spelling per item. Port of `src/lib/itemSpelling.ts`, which the
+ * server applies to every name it stores; ItemSpellingFixtureTest checks both give the same spelling.
  */
 class ItemSpelling(words: List<String> = GROCERY_WORDS) {
     /** Folded word → its spelling, or null when two dictionary words fold alike with different letters. */

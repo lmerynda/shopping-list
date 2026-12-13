@@ -5,6 +5,8 @@ import java.text.Normalizer
 /**
  * Words a shopping list is made of, Polish and English, as a shopper writes them (singular and the usual plural).
  * Handwriting read on the phone is checked against these and the shopper's own past items; see [ScanVocabulary].
+ * Port of `GROCERY_WORDS` in `src/lib/itemSpelling.ts`, the source the server spells with; ItemSpellingFixtureTest
+ * fails when the two lists differ.
  */
 val GROCERY_WORDS: List<String> = """
     jabłko jabłka gruszka gruszki banan banany pomarańcza pomarańcze mandarynki cytryna cytryny limonka limonki
