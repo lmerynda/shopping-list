@@ -150,6 +150,12 @@ interface ShoppingDao {
     @Upsert
     suspend fun upsertItemHistory(entry: ItemHistoryEntity)
 
+    @Query("SELECT * FROM item_history")
+    suspend fun allItemHistory(): List<ItemHistoryEntity>
+
+    @Query("DELETE FROM item_history WHERE normalizedName = :normalizedName")
+    suspend fun deleteItemHistory(normalizedName: String)
+
     @Query("DELETE FROM item_history")
     suspend fun deleteAllItemHistory()
 

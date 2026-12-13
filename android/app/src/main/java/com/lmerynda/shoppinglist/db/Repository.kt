@@ -6,6 +6,8 @@ import com.lmerynda.shoppinglist.domain.HistoryRow
 import com.lmerynda.shoppinglist.domain.inferDefaultCategory
 import com.lmerynda.shoppinglist.domain.isoTimestamp
 import com.lmerynda.shoppinglist.domain.normalizeItemName
+import com.lmerynda.shoppinglist.domain.respellDictionary
+import com.lmerynda.shoppinglist.domain.spellItemName
 import com.lmerynda.shoppinglist.domain.validItemName
 import com.lmerynda.shoppinglist.domain.validListName
 import com.lmerynda.shoppinglist.sync.SyncEngine
@@ -104,23 +106,27 @@ class Repository(
      * Adds an item unless an active item with the same normalized name is already on the list (the server's rule).
      * A checked item of that name is put back instead of adding a second one, so the list never holds the same name
      * twice (a chip tap plus an Undo used to leave two Milks to buy). Either way the name goes into the dictionary, as
-     * the server's `addListItem` records history before its check. Returns the item's id, or null when nothing changed.
+     * the server's `addListItem` records history before its check. The name is stored in the dictionary's spelling
+     * ([spellItemName]: "Maka" as "Mąka", "Cukeir" as "Cukier"); an item already on the list under the name as typed (a
+     * "Maka" synced from elsewhere) counts as the same item. Returns the item's id, or null when nothing changed.
      */
     suspend fun addItem(listId: String, name: String): String? {
-        val trimmed = validItemName(name) ?: return null
+        val typed = validItemName(name) ?: return null
+        val trimmed = spellItemName(typed)
         val normalized = normalizeItemName(trimmed)
+        val keys = listOf(normalized, normalizeItemName(typed)).distinct()
         val id = db.withTransaction {
             val list = dao.list(listId)
             if (list == null || list.deleted) return@withTransaction null
             val timestamp = isoTimestamp(now())
             val known = dao.itemHistory(normalized)
             dao.upsertItemHistory(ItemHistoryEntity(normalized, trimmed, (known?.useCount ?: 0) + 1, timestamp))
-            if (dao.activeCount(listId, normalized) > 0) return@withTransaction null
-            val checked = dao.completedItem(listId, normalized)
+            if (keys.any { dao.activeCount(listId, it) > 0 }) return@withTransaction null
+            val checked = keys.firstNotNullOfOrNull { dao.completedItem(listId, it) }
             if (checked != null) {
                 dao.upsertItem(
                     checked.copy(
-                        name = trimmed, status = ItemEntity.ACTIVE, completedAt = null,
+                        name = trimmed, normalizedName = normalized, status = ItemEntity.ACTIVE, completedAt = null,
                         updatedAt = timestamp, dirty = true, localRev = checked.localRev + 1,
                     ),
                 )
@@ -166,6 +172,23 @@ class Repository(
         }
         if (changed) sync.localChange()
         return changed
+    }
+
+    /**
+     * Rewrites the device's item dictionary in the dictionary's spelling ([respellDictionary]): "Maka" becomes "Mąka",
+     * merged into an existing "Mąka" entry with the higher use count and latest use. Idempotent, run at every start, so
+     * names stored before the spelling rule existed are cleaned once. Items on lists are left as they are: they are
+     * shared with the server and the list's other members.
+     */
+    suspend fun respellItemHistory() {
+        db.withTransaction {
+            val entries = dao.allItemHistory()
+            val cleaned = respellDictionary(entries.map { DictionaryEntry(it.displayName, it.normalizedName, it.useCount, it.lastUsedAt) })
+                .map { ItemHistoryEntity(it.normalizedName, it.name, it.useCount, it.lastUsedAt) }
+            val keep = cleaned.map { it.normalizedName }.toSet()
+            for (entry in entries) if (entry.normalizedName !in keep) dao.deleteItemHistory(entry.normalizedName)
+            for (entry in cleaned) if (entry !in entries) dao.upsertItemHistory(entry)
+        }
     }
 
     /** `light`, `dark`, or null to follow the system. */

@@ -47,6 +47,7 @@ import com.lmerynda.shoppinglist.ui.SignInScreen
 import com.lmerynda.shoppinglist.ui.requestGoogleIdToken
 import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import com.lmerynda.shoppinglist.ui.SignInViewModel
 import com.lmerynda.shoppinglist.ui.ScanPhase
@@ -65,6 +66,7 @@ class ShoppingApp : Application() {
     override fun onCreate() {
         super.onCreate()
         sync.watchNetwork()
+        MainScope().launch { repository.respellItemHistory() }
     }
 }
 
