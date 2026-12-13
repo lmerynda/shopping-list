@@ -77,7 +77,7 @@ class ScanOwnItemsTest {
         assertEquals(
             listOf(
                 ScanCandidate(ScannedItem("Rodzynki", 1), ScanCheck.Snapped("yodynki")),
-                ScanCandidate(ScannedItem("Maka", 1), ScanCheck.Snapped("MAKA")),
+                ScanCandidate(ScannedItem("Mąka", 1), ScanCheck.Snapped("MAKA")),
                 ScanCandidate(ScannedItem("Olej", 1), ScanCheck.Snapped("OLE J")),
                 ScanCandidate(ScannedItem("Jajka", 2), ScanCheck.Snapped("JAKA")),
                 ScanCandidate(ScannedItem("Cukier", 1), ScanCheck.Snapped("COUER")),
@@ -186,5 +186,20 @@ class ScanOwnItemsTest {
             }
         }
         for ((read, word) in labelled) assertEquals(read, word, shopper.match(read)?.word)
+    }
+
+    @Test
+    fun ownItemsWithStrippedPolishLettersOrASwapComeBackInTheDictionarysSpelling() {
+        // The shopper's own items on 2026-12-13 held "Maka" and "Cukeir"; the review showed them as typed.
+        val own = ScanVocabulary(listOf("Rodzynki", "Maka", "Olej", "Jajka", "Cukeir", "Cytryny", "Cebula", "Ser", "Seler", "kasza", "kawa", "Kawior"))
+        val read = listOf("rodynki", "MAKA", "OLEJ", "JAKA", "CuuER", "CyTRYSY", "CEDUCA", "SER", "SELER", "KASZA", "kawa", "KAWIOR")
+        val items = checkScannedItems(read.map { ScannedItem(it, 1) }, own)
+        assertEquals(
+            listOf("Rodzynki", "Mąka", "Olej", "Jajka", "Cukier", "Cytryny", "Cebula", "Ser", "Seler", "kasza", "kawa", "Kawior"),
+            items.map { it.item.name },
+        )
+        // Spelled while snapping to the own item, so the review says what the phone saw.
+        assertEquals(ScanCheck.Snapped("MAKA"), items[1].check)
+        assertEquals(ScanCheck.Snapped("CuuER"), items[4].check)
     }
 }

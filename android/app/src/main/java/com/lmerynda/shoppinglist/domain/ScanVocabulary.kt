@@ -207,8 +207,9 @@ data class ScanCandidate(val item: ScannedItem, val check: ScanCheck)
 /**
  * Checks the phone's items against [vocabulary], top to bottom: a heading is dropped ([looksLikeHeading]), a name close to
  * a known word takes that word's spelling (the shopper's own items as they spelled them; built-in words in the case
- * the list was written in), anything else stays as read and is marked [ScanCheck.Unsure]. Names that end up the same
- * are kept once, with the larger quantity.
+ * the list was written in), anything else stays as read and is marked [ScanCheck.Unsure]. Either way the name then
+ * gets the dictionary's spelling where it is plainly a dictionary word mistyped ([spellItemName]: an own "Maka" comes
+ * back as "Mąka", "Cukeir" as "Cukier"). Names that end up the same are kept once, with the larger quantity.
  */
 fun checkScannedItems(items: List<ScannedItem>, vocabulary: ScanVocabulary): List<ScanCandidate> {
     val out = LinkedHashMap<String, ScanCandidate>()
@@ -216,9 +217,9 @@ fun checkScannedItems(items: List<ScannedItem>, vocabulary: ScanVocabulary): Lis
         if (looksLikeHeading(item.name, vocabulary, firstLine = index == 0)) return@forEachIndexed
         val match = vocabulary.match(item.name)
         val candidate = when {
-            match == null -> ScanCandidate(item.copy(name = tidyCase(item.name)), ScanCheck.Unsure)
+            match == null -> ScanCandidate(item.copy(name = spellItemName(tidyCase(item.name))), ScanCheck.Unsure)
             else -> {
-                val name = if (match.ownItem) match.word else inCaseOf(item.name, match.word)
+                val name = spellItemName(if (match.ownItem) match.word else inCaseOf(item.name, match.word))
                 val same = name == item.name
                 ScanCandidate(item.copy(name = name), if (same) ScanCheck.Known else ScanCheck.Snapped(item.name))
             }
