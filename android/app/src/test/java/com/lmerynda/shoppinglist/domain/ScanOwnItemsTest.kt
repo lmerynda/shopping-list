@@ -202,4 +202,25 @@ class ScanOwnItemsTest {
         assertEquals(ScanCheck.Snapped("MAKA"), items[1].check)
         assertEquals(ScanCheck.Snapped("CuuER"), items[4].check)
     }
+
+    @Test
+    fun readAsShowsOnlyWhenTheReadingDiffersBeyondCase() {
+        val own = ScanVocabulary(listOf("Olej", "Maka", "mleko"))
+        val items = checkScannedItems(listOf("OLEJ", "MAKA", "Mleko", "OLE J", "cukier", "CUKIER", "ŚMIETANA", "SMIETANA").map { ScannedItem(it, 1) }, own)
+        assertEquals(
+            listOf(
+                ScanCandidate(ScannedItem("Olej", 1), ScanCheck.Known),
+                ScanCandidate(ScannedItem("Mąka", 1), ScanCheck.Snapped("MAKA")), // a Polish letter is more than case
+                ScanCandidate(ScannedItem("mleko", 1), ScanCheck.Known),
+                // "OLE J" merges into Olej, which came first as Known.
+                ScanCandidate(ScannedItem("cukier", 1), ScanCheck.Known), // CUKIER merges into it
+                ScanCandidate(ScannedItem("ŚMIETANA", 1), ScanCheck.Known),
+            ),
+            items,
+        )
+        assertEquals(
+            ScanCheck.Snapped("SMIETANA"),
+            checkScannedItems(listOf(ScannedItem("SMIETANA", 1)), own).single().check,
+        )
+    }
 }

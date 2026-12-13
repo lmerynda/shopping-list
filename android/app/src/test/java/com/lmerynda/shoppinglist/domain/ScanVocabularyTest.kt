@@ -173,7 +173,7 @@ class ScanVocabularyTest {
             listOf(
                 ScanCandidate(ScannedItem("JAJKA", 3), ScanCheck.Snapped("JAKA")),
                 ScanCandidate(ScannedItem("Wkręty", 2), ScanCheck.Unsure),
-                ScanCandidate(ScannedItem("CYTRYNY", 1), ScanCheck.Snapped("CyTRYNY")),
+                ScanCandidate(ScannedItem("CYTRYNY", 1), ScanCheck.Known), // only the case was off
             ),
             checkScannedItems(items, builtIn),
         )

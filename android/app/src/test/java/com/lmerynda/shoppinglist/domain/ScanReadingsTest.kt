@@ -54,7 +54,8 @@ class ScanReadingsTest {
             reading("marker-board").map { it.text },
         )
         val snapped = scan("marker-board").filter { it.check is ScanCheck.Snapped }.map { (it.check as ScanCheck.Snapped).read }
-        assertEquals(listOf("rodeynki", "WAKA", "WASŁO", "cUkIER", "CATRY NY", "POMTDORY"), snapped)
+        // "cUkIER" is CUKIER in another case: no "Read as".
+        assertEquals(listOf("rodeynki", "WAKA", "WASŁO", "CATRY NY", "POMTDORY"), snapped)
     }
 
     @Test

@@ -192,10 +192,10 @@ fun looksLikeHeading(read: String, vocabulary: ScanVocabulary, firstLine: Boolea
 
 /** How the review screen shows a candidate. */
 sealed interface ScanCheck {
-    /** As read: a known word, or a reading the app trusts (better scan). */
+    /** As read, maybe in another case: a known word, or a reading the app trusts (better scan). */
     data object Known : ScanCheck
 
-    /** Corrected to a known word; [read] is what the phone saw. */
+    /** Corrected to a known word, in more than case; [read] is what the phone saw. */
     data class Snapped(val read: String) : ScanCheck
 
     /** No known word is close: kept as read, marked for the shopper to check. */
@@ -220,7 +220,8 @@ fun checkScannedItems(items: List<ScannedItem>, vocabulary: ScanVocabulary): Lis
             match == null -> ScanCandidate(item.copy(name = spellItemName(tidyCase(item.name))), ScanCheck.Unsure)
             else -> {
                 val name = spellItemName(if (match.ownItem) match.word else inCaseOf(item.name, match.word))
-                val same = name == item.name
+                // Case alone is no misreading: "OLEJ" taken as an own "Olej" shows no "Read as". Polish letters are ("MAKA" as "Mąka").
+                val same = name.lowercase() == item.name.lowercase()
                 ScanCandidate(item.copy(name = name), if (same) ScanCheck.Known else ScanCheck.Snapped(item.name))
             }
         }
