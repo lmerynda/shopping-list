@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { GROCERY_WORDS, ItemSpelling, foldForMatch, respellDictionary, spellItemName } from "../src/lib/itemSpelling";
+import { GROCERY_WORDS, ItemSpelling, foldForMatch, foldForSuggestion, respellDictionary, spellItemName, suggestionMatches } from "../src/lib/itemSpelling";
 
 describe("spellItemName", () => {
   test("words written without Polish letters take their Polish spelling in their own case", () => {
@@ -66,5 +66,34 @@ describe("respellDictionary", () => {
     ]);
     expect(respellDictionary(cleaned)).toEqual(cleaned);
     expect(respellDictionary([])).toEqual([]);
+  });
+});
+
+describe("suggestionMatches", () => {
+  test("Polish letters and case fold on both sides of the prefix", () => {
+    expect(suggestionMatches("mak", "Mąka")).toBe(true);
+    expect(suggestionMatches("mą", "Mąka")).toBe(true);
+    expect(suggestionMatches("MĄKA", "mąka")).toBe(true);
+    expect(suggestionMatches("sol", "Sól")).toBe(true);
+    expect(suggestionMatches("maslo", "Masło")).toBe(true);
+    expect(suggestionMatches("łos", "ŁOSOŚ")).toBe(true);
+    expect(suggestionMatches("zolty s", "Żółty ser")).toBe(true);
+    expect(suggestionMatches("", "Mąka")).toBe(true);
+  });
+
+  test("it is still a prefix of the whole name, spaces and punctuation included", () => {
+    expect(suggestionMatches("ka", "Mąka")).toBe(false);
+    expect(suggestionMatches("makaa", "Mąka")).toBe(false);
+    expect(suggestionMatches("sole", "Sól")).toBe(false);
+    expect(suggestionMatches("zoltys", "Żółty ser")).toBe(false);
+    expect(suggestionMatches("pampers4", "Pampers 4")).toBe(false);
+  });
+
+  test("the fold keeps spaces, digits and punctuation and drops only accents", () => {
+    expect(foldForSuggestion("  Mąka   TORTOWA ")).toBe("maka tortowa");
+    expect(foldForSuggestion("Żółć, łosoś 2x")).toBe("zolc, losos 2x");
+    expect(foldForSuggestion("Crème fraîche")).toBe("creme fraiche");
+    expect(foldForSuggestion("牛乳")).toBe("牛乳");
+    expect(foldForSuggestion("")).toBe("");
   });
 });

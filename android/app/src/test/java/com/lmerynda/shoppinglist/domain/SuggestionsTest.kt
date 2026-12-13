@@ -88,6 +88,24 @@ class SuggestionsTest {
     }
 
     @Test
+    fun polishLettersFoldOnBothSidesOfThePrefix() {
+        val dictionary = listOf(word("Mąka"), word("Sól"), word("Masło"), word("Łosoś"))
+        fun names(query: String) = rankSuggestions(query, here, emptyList(), dictionary).map { it.name }
+        assertEquals(listOf("Mąka"), names("mak"))
+        assertEquals(listOf("Mąka", "Masło"), names("mą")) // both start with "ma" folded
+        assertEquals(listOf("Mąka"), names("mąk"))
+        assertEquals(listOf("Mąka"), names("MĄKA"))
+        assertEquals(listOf("Sól"), names("sol"))
+        assertEquals(listOf("Masło"), names("maslo"))
+        assertEquals(listOf("Łosoś"), names("łos"))
+        assertEquals(listOf("Łosoś"), names("LOSOS"))
+        // Still a prefix of the whole name: no match inside it, and no extra letter.
+        assertEquals(emptyList<String>(), names("ka"))
+        assertEquals(emptyList<String>(), names("makaa"))
+        assertEquals(emptyList<String>(), names("sole"))
+    }
+
+    @Test
     fun badTimestampCountsAsNoRecency() {
         val result = rankSuggestions("q", here, listOf(row(other, "Quinoa", "not a date")), emptyList())
         assertEquals(listOf("Quinoa"), result.map { it.name })

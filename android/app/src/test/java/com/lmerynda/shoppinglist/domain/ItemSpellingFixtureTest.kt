@@ -36,6 +36,26 @@ class ItemSpellingFixtureTest {
         assertEquals(entries(dictionary.getJSONArray("output")), respellDictionary(entries(dictionary.getJSONArray("input"))))
     }
 
+    @Test
+    fun everyNameFoldsForSuggestionsAsTheTypeScriptFoldsIt() {
+        val cases = fixture.getJSONArray("suggestionFolds")
+        assertEquals(true, cases.length() > 500)
+        val mismatches = (0 until cases.length()).map { cases.getJSONArray(it) }
+            .filter { foldForSuggestion(it.getString(0)) != it.getString(1) }
+            .map { "${it.getString(0)} → ${foldForSuggestion(it.getString(0))}, TypeScript ${it.getString(1)}" }
+        assertEquals(emptyList<String>(), mismatches)
+    }
+
+    @Test
+    fun everyQueryMatchesTheSuggestionsTheTypeScriptMatches() {
+        val cases = fixture.getJSONArray("suggestionMatches")
+        assertEquals(true, cases.length() > 500)
+        val mismatches = (0 until cases.length()).map { cases.getJSONArray(it) }
+            .filter { suggestionMatches(it.getString(0), it.getString(1)) != it.getBoolean(2) }
+            .map { "\"${it.getString(0)}\" vs ${it.getString(1)}: TypeScript ${it.getBoolean(2)}" }
+        assertEquals(emptyList<String>(), mismatches)
+    }
+
     private fun entries(array: JSONArray): List<DictionaryEntry> = (0 until array.length()).map {
         val entry = array.getJSONObject(it)
         DictionaryEntry(entry.getString("name"), entry.getString("normalizedName"), entry.getInt("useCount"), entry.getString("lastUsedAt"))

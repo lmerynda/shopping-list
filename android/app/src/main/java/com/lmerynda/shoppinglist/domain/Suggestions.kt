@@ -1,6 +1,7 @@
 package com.lmerynda.shoppinglist.domain
 
 import java.text.Collator
+import java.text.Normalizer
 import java.time.Instant
 import java.util.Locale
 
@@ -24,11 +25,24 @@ data class HistoryRow(val listId: String, val name: String, val normalizedName: 
 
 const val SUGGESTION_LIMIT = 8
 
+private val COMBINING_MARKS = Regex("""\p{M}""")
+
+/**
+ * A name as suggestions compare it: [normalizeItemName] with Polish letters as plain Latin (ą→a, ł→l, ó→o) and every
+ * other combining accent dropped; spaces, punctuation and digits stay. Port of `foldForSuggestion` in
+ * `src/lib/itemSpelling.ts`; ItemSpellingFixtureTest checks both fold alike.
+ */
+fun foldForSuggestion(name: String): String =
+    Normalizer.normalize(normalizeItemName(name).replace('ł', 'l'), Normalizer.Form.NFD).replace(COMBINING_MARKS, "")
+
+/** Whether a suggestion fits what was typed: its folded name starts with the folded query ("mak", "mą" → "Mąka"). */
+fun suggestionMatches(query: String, name: String): Boolean = foldForSuggestion(name).startsWith(foldForSuggestion(query))
+
 /**
  * The server's `getItemSuggestions` scoring, on the device: the dictionary (every name ever added, like
  * `user_item_history`) is a "user" candidate; a name on the current list is a "list" one, on another list a "user"
  * one; plus the fixed catalog. Each name keeps its best score. Empty query matches everything; otherwise a candidate
- * must start with the query.
+ * must start with the query, both folded by [foldForSuggestion].
  */
 fun rankSuggestions(
     query: String,
@@ -41,8 +55,7 @@ fun rankSuggestions(
     val scored = HashMap<String, Pair<Suggestion, Double>>()
 
     fun add(suggestion: Suggestion, useCount: Int, lastUsedAt: String?) {
-        val startsWithQuery = normalizedQuery.isEmpty() || suggestion.normalizedName.startsWith(normalizedQuery)
-        if (!startsWithQuery) return
+        if (!suggestionMatches(normalizedQuery, suggestion.normalizedName)) return
         val exactQuery = normalizedQuery.isNotEmpty() && suggestion.normalizedName == normalizedQuery
         val recency = lastUsedAt?.let { maxOf(0.0, parseIsoMillis(it) / 100_000_000_000.0) } ?: 0.0
         val score = suggestion.source.score + useCount * 8 + recency + 80 + (if (exactQuery) 500 else 0)

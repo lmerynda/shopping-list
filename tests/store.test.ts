@@ -228,6 +228,24 @@ describe("AppStore", () => {
     });
   });
 
+  test("suggestions match a query without Polish letters, and with them", async () => {
+    const userId = (await store.signIn("owner@example.com", "Owner"))!.session.user.id;
+    const groceries = (await store.getListSummaries(userId))[0];
+    for (const name of ["Mąka", "Sól", "Masło", "Makaron"]) {
+      await store.addListItem(userId, groceries.id, randomUUID(), name);
+    }
+    const names = async (query: string) => (await store.getItemSuggestions(userId, groceries.id, query)).map((s) => s.name);
+
+    expect(await names("mak")).toEqual(expect.arrayContaining(["Mąka", "Makaron"]));
+    expect(await names("mąk")).toEqual(expect.arrayContaining(["Mąka", "Makaron"]));
+    expect(await names("mą")).toEqual(expect.arrayContaining(["Mąka", "Masło", "Makaron"]));
+    expect(await names("sol")).toContain("Sól");
+    expect(await names("maslo")).toEqual(["Masło"]);
+    expect(await names("MASŁO")).toEqual(["Masło"]);
+    expect(await names("mąkaa")).toEqual([]);
+    expect(await names("olej")).toEqual([]);
+  });
+
   test("does not duplicate an already active list item", async () => {
     const ownerSession = await store.signIn("owner@example.com", "Owner");
     const groceries = (await store.getListSummaries(ownerSession!.session.user.id))[0];

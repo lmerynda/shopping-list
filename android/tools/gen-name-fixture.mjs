@@ -1,12 +1,12 @@
 // Regenerates the fixtures the Kotlin port is tested against, from the TypeScript the PWA and server really run:
 //  * android/app/src/test/resources/name-fixture.json from src/lib/categories.ts (normalized name, category);
 //  * android/app/src/test/resources/spelling-fixture.json from src/lib/itemSpelling.ts (the dictionary's words, the
-//    spelling of every case below, and a dictionary respelled and merged).
+//    spelling of every case below, a dictionary respelled and merged, and how suggestions fold and match a query).
 // Run from the repo root: npx tsx android/tools/gen-name-fixture.mjs
 import {writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {inferDefaultCategory, normalizeItemName} from '../../src/lib/categories.ts';
-import {foldForMatch, GROCERY_WORDS, respellDictionary, spellItemName} from '../../src/lib/itemSpelling.ts';
+import {foldForMatch, foldForSuggestion, GROCERY_WORDS, respellDictionary, spellItemName, suggestionMatches} from '../../src/lib/itemSpelling.ts';
 
 const resources = path.join(import.meta.dirname, '..', 'app', 'src', 'test', 'resources');
 
@@ -64,12 +64,28 @@ const dictionaryInput = [
   {name: 'Cukeir', normalizedName: 'cukeir', useCount: 9, lastUsedAt: '2026-12-10T10:00:00.000Z'},
   {name: 'Zólty ser', normalizedName: 'zólty ser', useCount: 0, lastUsedAt: '2026-01-01T00:00:00.000Z'},
 ];
+// Suggestion prefix matching: every name above folded, and each query below against names it must and must not find.
+const suggestionFolds = [...new Set([...spellingNames, ...GROCERY_WORDS, ...GROCERY_WORDS.map((word) => word.toUpperCase())])]
+  .map((name) => [name, foldForSuggestion(name)]);
+const suggestionQueries = [
+  "", " ", "mak", "MAK", "mą", "MĄ", "mąka", "maka", "ma k", "sol", "sól", "SÓL", "maslo", "masło", "MASLO", "masl", "łos",
+  "losos", "zol", "żół", "zolty s", "zółty ser", "jabl", "jabłk", "ser", "sel", "a", "ą", "ka", "akm", "mąkaa", "x",
+  "ı", "i", "istanbul", "cre", "crème", "creme f", "ma\u0328", "\u0328", "2", "pampers 4", "牛", "𝐀",
+];
+const suggestionNames = ["Mąka", "Mąka tortowa", "Makaron", "Sól", "Solanka", "Masło", "Masło roślinne", "Maślanka", "Łosoś",
+  "Żółty ser", "Jabłka", "Ser", "Seler", "Crème fraîche", "İstanbul tea", "Pampers 4", "牛乳", "𝐀Maka", "Milk", "Kasza"];
+const suggestionMatchCases = suggestionQueries.flatMap((query) =>
+  suggestionNames.map((name) => [query, name, suggestionMatches(query, name)]));
 const spelling = {
   words: GROCERY_WORDS,
   spelled,
   dictionary: {input: dictionaryInput, output: respellDictionary(dictionaryInput)},
+  suggestionFolds,
+  suggestionMatches: suggestionMatchCases,
 };
-// One spelling pair per line keeps the file diffable.
-const json = JSON.stringify(spelling, null, 1).replace(/\[\n\s+("(?:[^"\\]|\\.)*"),\n\s+("(?:[^"\\]|\\.)*")\n\s+\]/g, '[$1, $2]');
+// One spelling pair, and one suggestion match, per line keeps the file diffable.
+const json = JSON.stringify(spelling, null, 1)
+  .replace(/\[\n\s+("(?:[^"\\]|\\.)*"),\n\s+("(?:[^"\\]|\\.)*")\n\s+\]/g, '[$1, $2]')
+  .replace(/\[\n\s+("(?:[^"\\]|\\.)*"),\n\s+("(?:[^"\\]|\\.)*"),\n\s+(true|false)\n\s+\]/g, '[$1, $2, $3]');
 writeFileSync(path.join(resources, 'spelling-fixture.json'), json + '\n');
-console.log(`wrote ${spelled.length} spelling cases`);
+console.log(`wrote ${spelled.length} spelling cases, ${suggestionFolds.length} suggestion folds, ${suggestionMatchCases.length} suggestion matches`);

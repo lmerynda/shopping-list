@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import pg from "pg";
 import { DEFAULT_CATEGORIES, inferDefaultCategory, normalizeItemName, sortCategories } from "../src/lib/categories.js";
 import { ITEM_CATALOG } from "../src/lib/itemCatalog.js";
-import { spellItemName } from "../src/lib/itemSpelling.js";
+import { spellItemName, suggestionMatches } from "../src/lib/itemSpelling.js";
 import type { ItemSuggestion, SessionPayload, ShoppingListState, ShoppingListSummary } from "../src/lib/types.js";
 import { runMigrations, WRITE_LOCK } from "./migrate.js";
 import type { SyncPush } from "./schema.js";
@@ -529,11 +529,16 @@ export class AppStore {
   async getItemSuggestions(userId: number, listId: string, query: string): Promise<ItemSuggestion[]> {
     await this.ensureListAccess(userId, listId);
     const normalizedQuery = normalizeItemName(query);
-    const pattern = `${normalizedQuery}%`;
     const scored = new Map<string, ItemSuggestion & { score: number }>();
+    // Prefix matching folds Polish letters on both sides ("mak" finds "Mąka"), so it runs here, with the one
+    // definition the Android app is checked against, rather than as a LIKE (or a third folding) in SQL. Each history
+    // is still read in rank order and its first 12 matches kept, as the LIMIT 12 did; a history is one account's or
+    // one list's names, small enough to read whole on each keystroke.
+    const firstMatches = (rows: HistoryRecord[]) =>
+      rows.filter((row) => suggestionMatches(normalizedQuery, row.normalizedname)).slice(0, 12);
 
     const addSuggestion = (suggestion: ItemSuggestion, useCount: number, lastUsedAt: string | null) => {
-      const startsWithQuery = normalizedQuery ? suggestion.normalizedName.startsWith(normalizedQuery) : true;
+      const startsWithQuery = suggestionMatches(normalizedQuery, suggestion.normalizedName);
       const exactQuery = normalizedQuery ? suggestion.normalizedName === normalizedQuery : false;
       const sourceScore = suggestion.source === "user" ? 300 : suggestion.source === "list" ? 200 : 100;
       const recencyScore = lastUsedAt ? Math.max(0, Date.parse(lastUsedAt) / 100000000000) : 0;
@@ -552,13 +557,11 @@ export class AppStore {
                last_used_at AS lastUsedAt
         FROM user_item_history
         WHERE user_id = $1
-          AND ($2 = '' OR normalized_name LIKE $3)
         ORDER BY use_count DESC, last_used_at DESC
-        LIMIT 12
       `,
-      [userId, normalizedQuery, pattern],
+      [userId],
     );
-    for (const row of userHistory.rows) {
+    for (const row of firstMatches(userHistory.rows)) {
       addSuggestion(
         { name: row.displayname, normalizedName: row.normalizedname, source: "user" },
         Number(row.usecount),
@@ -574,13 +577,11 @@ export class AppStore {
                last_used_at AS lastUsedAt
         FROM list_item_history
         WHERE list_id = $1
-          AND ($2 = '' OR normalized_name LIKE $3)
         ORDER BY use_count DESC, last_used_at DESC
-        LIMIT 12
       `,
-      [listId, normalizedQuery, pattern],
+      [listId],
     );
-    for (const row of listHistory.rows) {
+    for (const row of firstMatches(listHistory.rows)) {
       addSuggestion(
         { name: row.displayname, normalizedName: row.normalizedname, source: "list" },
         Number(row.usecount),
@@ -589,7 +590,7 @@ export class AppStore {
     }
 
     for (const item of ITEM_CATALOG) {
-      if (!normalizedQuery || item.normalizedName.startsWith(normalizedQuery)) {
+      if (suggestionMatches(normalizedQuery, item.normalizedName)) {
         addSuggestion({ name: item.name, normalizedName: item.normalizedName, source: "catalog" }, 1, null);
       }
     }

@@ -56,6 +56,21 @@ export function foldForMatch(text: string): string {
   return out;
 }
 
+/**
+ * A name as suggestions compare it: `normalizeItemName` (trimmed, lowercase, one space per run) with Polish letters as
+ * plain Latin (ą→a, ł→l, ó→o) and every other combining accent dropped. Unlike `foldForMatch` it keeps spaces,
+ * punctuation and digits, so a query is still a prefix of the whole name and nothing looser. The Android port is
+ * `foldForSuggestion` in domain/Suggestions.kt, checked against this by ItemSpellingFixtureTest.
+ */
+export function foldForSuggestion(name: string): string {
+  return normalizeItemName(name).replaceAll("ł", "l").normalize("NFD").replace(/\p{M}/gu, "");
+}
+
+/** Whether a suggestion fits what was typed: its folded name starts with the folded query ("mak", "mą" → "Mąka"). */
+export function suggestionMatches(query: string, name: string): boolean {
+  return foldForSuggestion(name).startsWith(foldForSuggestion(query));
+}
+
 function upperShare(text: string): number {
   let letters = 0;
   let upper = 0;
