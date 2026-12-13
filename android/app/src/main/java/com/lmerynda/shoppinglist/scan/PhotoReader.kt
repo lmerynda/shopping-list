@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.util.Log
 import com.google.android.gms.common.moduleinstall.InstallStatusListener
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
@@ -15,6 +16,7 @@ import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.lmerynda.shoppinglist.BuildConfig
+import com.lmerynda.shoppinglist.domain.LineBox
 import com.lmerynda.shoppinglist.domain.ScanLine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -102,18 +104,34 @@ suspend fun readLines(context: Context, photo: Bitmap): List<ScanLine> {
     try {
         if (!BuildConfig.TEXT_MODEL_BUNDLED) ensureTextReader(context, recognizer, limitMillis = 90_000)
         val text: Text = recognizer.process(InputImage.fromBitmap(photo, 0)).await()
-        val margin = max(4, minOf(photo.width, photo.height) / 200)
+        if (BuildConfig.DEBUG) logReading(photo, text)
         return text.textBlocks.flatMap { it.lines }
             .sortedBy { it.boundingBox?.centerY() ?: 0 }
             .map { line ->
-                val box = line.boundingBox
-                val cutOff = box != null &&
-                    (box.left <= margin || box.top <= margin || box.right >= photo.width - margin || box.bottom >= photo.height - margin)
-                ScanLine(line.text, cutOff)
+                val box = line.boundingBox?.let { LineBox(it.left, it.top, it.right, it.bottom) }
+                ScanLine(line.text, box?.touchesEdge(photo.width, photo.height) == true, box)
             }
     } finally {
         recognizer.close()
     }
+}
+
+/**
+ * Debug builds log what ML Kit read, one JSON line per photo (tag ScanReading): every line with its box and confidence,
+ * so a misread list can be turned into a test fixture (`adb logcat -d -s ScanReading`).
+ */
+private fun logReading(photo: Bitmap, text: Text) {
+    val lines = org.json.JSONArray()
+    for (line in text.textBlocks.flatMap { it.lines }) {
+        val box = line.boundingBox
+        lines.put(
+            org.json.JSONObject()
+                .put("text", line.text)
+                .put("box", org.json.JSONArray(listOf(box?.left, box?.top, box?.right, box?.bottom)))
+                .put("confidence", line.confidence.toDouble()),
+        )
+    }
+    Log.i("ScanReading", org.json.JSONObject().put("width", photo.width).put("height", photo.height).put("lines", lines).toString())
 }
 
 /** The photo as a JPEG for a better scan, scaled to [UPLOAD_SIDE] at most. */

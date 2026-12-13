@@ -100,4 +100,44 @@ class ScanCleanupTest {
         // It reads back as the same item.
         assertEquals(ScannedItem("JAJKA", 12), cleanScannedLine(ScannedItem("JAJKA", 12).listName()))
     }
+
+    private fun at(text: String, left: Int, top: Int, right: Int, bottom: Int) = ScanLine(text, box = LineBox(left, top, right, bottom))
+
+    @Test
+    fun aQuantityWrittenFarRightJoinsItsRow() {
+        // ML Kit's reading of tests/fixtures/marker-board.jpg: "2X" is a line of its own, a little higher than JAJKA.
+        val lines = listOf(at("OLEJ (!)", 78, 343, 398, 445), at("2X", 563, 456, 634, 509), at("JAJKA", 90, 478, 310, 552), at("wASŁO", 134, 568, 326, 644))
+        assertEquals(listOf(ScannedItem("OLEJ", 1), ScannedItem("JAJKA", 2), ScannedItem("wASŁO", 1)), cleanScannedLines(lines))
+    }
+
+    @Test
+    fun aQuantityOrNoteOnTheLeftJoinsInReadingOrder() {
+        assertEquals(listOf(ScannedItem("ser", 3)), cleanScannedLines(listOf(at("x3", 10, 100, 60, 140), at("ser", 120, 98, 260, 142))))
+        assertEquals(listOf(ScannedItem("ser", 1)), cleanScannedLines(listOf(at("ser", 120, 98, 260, 142), at("(!)", 300, 100, 340, 140))))
+    }
+
+    @Test
+    fun aFragmentBetweenRowsJoinsNeither() {
+        // Shares under half of either row's height: it stays alone and reads as nothing.
+        val lines = listOf(at("ser", 10, 100, 200, 140), at("2x", 400, 130, 450, 170), at("chleb", 10, 160, 200, 200))
+        assertEquals(listOf(ScannedItem("ser", 1), ScannedItem("chleb", 1)), cleanScannedLines(lines))
+    }
+
+    @Test
+    fun twoNamesSideBySideStayTwoItems() {
+        val lines = listOf(at("ser", 10, 100, 200, 140), at("chleb 2x", 400, 100, 600, 140))
+        assertEquals(listOf(ScannedItem("ser", 1), ScannedItem("chleb", 2)), cleanScannedLines(lines))
+    }
+
+    @Test
+    fun linesWithoutBoxesAreLeftAsTheyAre() {
+        assertEquals(listOf(ScannedItem("ser", 1)), clean("ser", "2x"))
+    }
+
+    @Test
+    fun edgeTouchingBoxes() {
+        assertEquals(true, LineBox(0, 100, 50, 140).touchesEdge(900, 1200))
+        assertEquals(true, LineBox(100, 100, 897, 140).touchesEdge(900, 1200))
+        assertEquals(false, LineBox(100, 100, 800, 140).touchesEdge(900, 1200))
+    }
 }

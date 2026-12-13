@@ -1,23 +1,26 @@
-// Scan a list from a photo: the whiteboard fixture (tests/fixtures/whiteboard-list.jpg) is picked through the system
-// photo picker, read on the device by ML Kit, reviewed and added. Better scan (Claude on the server) is off in the app
+// Scan a list from a photo: a marker-on-whiteboard photo (tests/fixtures/marker-board.jpg: heading, "2x" far to the
+// right of its item, uneven capitals) is picked through the system photo picker, read on the device by ML Kit, checked
+// against the grocery dictionary, reviewed and added; then, signed in, the neater tests/fixtures/whiteboard-list.jpg,
+// checked against the items now in the shopper's own dictionary. Better scan (Claude on the server) is off in the app
 // (BuildConfig.BETTER_SCAN), so the review screen offers it neither signed out nor signed in. Build first, start the
 // local stack, then:
 //   ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/scan.mjs
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import {adb, clearText, control, installApp, screenText, launch, tapInPicker, nodes, pkg, shot, sleep, tap, typeText, waitFor, waitForControl} from './device.mjs';
+import {adb, control, installApp, screenText, launch, tapInPicker, nodes, pkg, shot, sleep, tap, typeText, waitFor, waitForControl} from './device.mjs';
 
 const step = label => console.log(`- ${label}`);
-const fixture = path.join(import.meta.dirname, '..', '..', 'tests', 'fixtures', 'whiteboard-list.jpg');
+const fixtures = path.join(import.meta.dirname, '..', '..', 'tests', 'fixtures');
 const expected = [
   ['rodzynki', 1], ['MĄKA', 1], ['OLEJ', 1], ['JAJKA', 2], ['MASŁO', 1], ['CUKIER', 1], ['CYTRYNY', 1], ['POMIDORY', 1], ['CEBULA', 1],
 ];
 
 /** The review screen's rows as [name, quantity], scrolling down until the "Add a line" row shows. */
-export async function reviewRows() {
+export async function reviewRows(onPage = () => {}) {
   const rows = new Map();
   for (let page = 0; page < 6; page++) {
     const ns = nodes();
+    onPage(ns);
     for (const node of ns.filter(n => /:id\/scan_name_\d+$|^scan_name_\d+$/.test(n.id))) {
       const index = node.id.match(/(\d+)$/)[1];
       rows.set(Number(index), [node.text, Number(control(`scan_qty_${index}`, ns)?.text ?? NaN)]);
@@ -27,6 +30,30 @@ export async function reviewRows() {
     await sleep(600);
   }
   return [...rows.entries()].sort((a, b) => a[0] - b[0]).map(([, row]) => row);
+}
+
+/**
+ * Pushes a fixture photo into the emulator's gallery as the newest, under a name of its own: the picker can offer a
+ * gallery entry left from an earlier run's copy of the same name, which no longer opens.
+ */
+function putInGallery(name) {
+  const target = `/sdcard/Pictures/scan-e2e-${Date.now()}-${name}`;
+  adb('push', path.join(fixtures, name).replaceAll('\\', '/'), target);
+  adb('shell', 'touch', target); // push keeps the PC's file time, and the picker sorts by it
+  adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', `file://${target}`);
+}
+
+/** The review rows, plus the indexes marked as corrected ("Read as …") and as unsure ("?"). */
+async function reviewChecks() {
+  const snapped = new Set();
+  const unsure = new Set();
+  const rows = await reviewRows(ns => {
+    for (const n of ns) {
+      const m = n.id.match(/scan_(snapped|unsure)_(\d+)$/);
+      if (m) (m[1] === 'snapped' ? snapped : unsure).add(Number(m[2]));
+    }
+  });
+  return {rows, snapped: [...snapped], unsure: [...unsure]};
 }
 
 /** Opens the scan menu, picks the newest photo in the system picker and waits for the review (or a failure). */
@@ -52,20 +79,12 @@ async function home() {
   await waitFor('home', ns => control('title', ns)?.text === 'Groceries');
 }
 
-export function compare(rows) {
-  const right = expected.filter(([name, quantity]) => rows.some(([n, q]) => n === name && q === quantity)).length;
-  const extra = rows.filter(([n, q]) => !expected.some(([name, quantity]) => n === name && q === quantity));
-  console.log(`  read ${rows.length} rows, ${right}/9 right${extra.length ? `, not on the board as read: ${JSON.stringify(extra)}` : ''}`);
-  return {right, extra};
-}
-
 if (import.meta.main) {
-  step('fresh install, the whiteboard photo in the gallery');
+  step('fresh install, the marker-board photo in the gallery');
   installApp();
   adb('shell', 'pm', 'clear', pkg);
-  adb('shell', 'rm', '-f', '/sdcard/Pictures/whiteboard-list.jpg');
-  adb('push', fixture.replaceAll('\\', '/'), '/sdcard/Pictures/whiteboard-list.jpg');
-  adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', 'file:///sdcard/Pictures/whiteboard-list.jpg');
+  adb('shell', 'rm', '-f', '/sdcard/Pictures/whiteboard-list.jpg', '/sdcard/Pictures/marker-board.jpg', '/sdcard/Pictures/scan-e2e-*');
+  putInGallery('marker-board.jpg');
   launch();
 
   step('a list to scan into');
@@ -81,38 +100,33 @@ if (import.meta.main) {
   await waitFor('the subtitle', ns => control('subtitle', ns)?.text === 'Read on this phone');
   assert.equal(control('scan_better_card'), undefined, 'no better scan offered, signed out');
   shot('scan-01-review-phone');
-  const rows = await reviewRows();
+  const {rows, snapped, unsure} = await reviewChecks();
   console.log('  ' + JSON.stringify(rows));
-  compare(rows); // how well the model read the handwriting: reported, not asserted (it is the model's, not the app's)
-  // The app's part: one row per line, the note gone, the count read as a quantity.
-  assert.equal(rows.length, 9, 'one row per written line, no note-only rows');
-  assert.ok(rows.some(([n, q]) => n === 'OLEJ' && q === 1), 'OLEJ without its (!)');
-  assert.ok(rows.some(([n, q]) => n === 'JAJKA' && q === 2), 'JAJKA 2x read as two');
-  assert.ok(rows.every(([n]) => !n.includes('(') && !n.includes('!')), 'no notes left in names');
+  // ML Kit misreads this handwriting (rodeynki, WAKA, wASŁO...); the dictionary check snaps each to the word, in the
+  // board's case, and "2X" written far right still counts. The heading is gone; BATERIE AA, which the dictionary
+  // lacks, stays as read and is marked for checking.
+  assert.deepEqual(rows.slice(0, 9), expected, 'the board as written');
+  assert.equal(rows.length, 10, 'and one more row');
+  assert.ok(snapped.length >= 3, `misreadings corrected and shown as such: ${JSON.stringify(snapped)}`);
+  assert.deepEqual(unsure, [9], 'only the last row is marked unsure');
+  shot('scan-01b-review-unsure'); // scrolled to the end by reviewChecks
 
-  step('fix a misread name in the review, one more JAJKA, then add them all');
-  const misread = rows.findIndex(([n]) => n !== 'rodzynki' && /^ro/.test(n));
-  if (misread >= 0) {
-    adb('shell', 'input', 'swipe', '540', '900', '540', '1700', '300');
-    await sleep(600);
-    await clearText(`scan_name_${misread}`);
-    await typeText(`scan_name_${misread}`, 'rodzynki');
-    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); // the keyboard
-    await sleep(500);
-  }
+  step('one more JAJKA and back, then add them all');
+  adb('shell', 'input', 'swipe', '540', '900', '540', '1700', '300');
+  await sleep(600);
   const eggs = rows.findIndex(([n]) => n === 'JAJKA');
   tap(`scan_more_${eggs}`);
   await waitFor('JAJKA at 3', ns => control(`scan_qty_${eggs}`, ns)?.text === '3');
   tap(`scan_less_${eggs}`);
   await waitFor('JAJKA back at 2', ns => control(`scan_qty_${eggs}`, ns)?.text === '2');
-  assert.ok(screenText().includes('Add 9 items'), 'the button counts nine');
+  assert.ok(screenText().includes('Add 10 items'), 'the button counts ten');
   tap('scan_add');
   await waitFor('back on the list', ns => !!control('add_item_field', ns), 15000);
-  await waitFor('nine to buy', ns => control('subtitle', ns)?.text?.startsWith('9 to buy'));
+  await waitFor('ten to buy', ns => control('subtitle', ns)?.text?.startsWith('10 to buy'));
   adb('shell', 'input', 'swipe', '540', '1500', '540', '700', '300');
   await sleep(600);
   assert.ok(control('item_JAJKA x2'), 'JAJKA carries its quantity on the list');
-  if (misread >= 0) assert.ok(control('item_rodzynki') || (adb('shell', 'input', 'swipe', '540', '700', '540', '1500', '300'), await sleep(600), control('item_rodzynki')), 'the fixed name was added');
+  assert.ok(control('item_rodzynki') || (adb('shell', 'input', 'swipe', '540', '700', '540', '1500', '300'), await sleep(600), control('item_rodzynki')), 'rodzynki, corrected, on the list');
   shot('scan-02-list-after-phone-scan');
 
   step('signed in on the local stack (dev build test sign-in), the review still offers no better scan');
@@ -136,10 +150,15 @@ if (import.meta.main) {
   await waitForControl('list_row_Druga');
   tap('list_row_Druga');
   await waitForControl('scan', 10000);
+  putInGallery('whiteboard-list.jpg');
   await scanNewestPhoto();
   await waitFor('the subtitle', ns => control('subtitle', ns)?.text === 'Read on this phone');
-  const review = await reviewRows(); // scrolls the whole review, so a card anywhere on it would have shown
-  assert.equal(review.length, 9, 'the same nine rows');
+  // Scrolls the whole review, so a better-scan card anywhere on it would have shown. The names snap to the shopper's
+  // own items, spelled as they were added.
+  const second = await reviewChecks();
+  console.log('  ' + JSON.stringify(second.rows));
+  assert.deepEqual(second.rows, expected, 'the neater board, as the same nine items');
+  assert.deepEqual(second.unsure, [], 'nothing left unsure');
   for (let i = 0; i < 3; i++) {
     adb('shell', 'input', 'swipe', '540', '900', '540', '1700', '300'); // back to the top, where the card sat
     await sleep(400);

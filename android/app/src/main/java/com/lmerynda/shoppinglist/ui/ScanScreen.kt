@@ -54,7 +54,11 @@ import androidx.lifecycle.viewModelScope
 import com.lmerynda.shoppinglist.db.Repository
 import com.lmerynda.shoppinglist.domain.ITEM_NAME_MAX
 import com.lmerynda.shoppinglist.domain.SCAN_QUANTITY_MAX
+import com.lmerynda.shoppinglist.domain.ScanCandidate
+import com.lmerynda.shoppinglist.domain.ScanCheck
+import com.lmerynda.shoppinglist.domain.ScanVocabulary
 import com.lmerynda.shoppinglist.domain.ScannedItem
+import com.lmerynda.shoppinglist.domain.checkScannedItems
 import com.lmerynda.shoppinglist.domain.cleanScannedLines
 import com.lmerynda.shoppinglist.domain.listName
 import com.lmerynda.shoppinglist.domain.validItemName
@@ -67,12 +71,16 @@ import com.lmerynda.shoppinglist.sync.SyncEngine
 import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** A candidate on the review screen; [key] keeps a row's identity while its name is edited. */
-data class ReviewItem(val key: Long, val name: String, val quantity: Int) {
+/**
+ * A candidate on the review screen; [key] keeps a row's identity while its name is edited. [check]: whether the name
+ * was a known word, corrected to one, or is unsure; editing the name counts as checking it.
+ */
+data class ReviewItem(val key: Long, val name: String, val quantity: Int, val check: ScanCheck) {
     val valid: Boolean get() = validItemName(ScannedItem(name.trim(), quantity).listName()) != null
 }
 
@@ -148,7 +156,8 @@ class ScanViewModel(
             }
             _state.update { it.copy(photo = photo) }
             try {
-                show(cleanScannedLines(readLines(app, photo)), ScanSource.PHONE)
+                val vocabulary = ScanVocabulary(repository.dictionary.first().map { it.name })
+                show(checkScannedItems(cleanScannedLines(readLines(app, photo)), vocabulary), ScanSource.PHONE)
             } catch (error: TextReaderUnavailable) {
                 _state.update { it.copy(phase = ScanPhase.Failed("The text reader is still downloading. Stay online and try again in a minute.")) }
             } catch (error: Exception) {
@@ -157,9 +166,9 @@ class ScanViewModel(
         }
     }
 
-    private fun show(items: List<ScannedItem>, source: ScanSource) {
+    private fun show(items: List<ScanCandidate>, source: ScanSource) {
         _state.update { state ->
-            state.copy(phase = ScanPhase.Ready, source = source, items = items.map { ReviewItem(nextKey++, it.name, it.quantity) })
+            state.copy(phase = ScanPhase.Ready, source = source, items = items.map { ReviewItem(nextKey++, it.item.name, it.item.quantity, it.check) })
         }
     }
 
@@ -174,7 +183,7 @@ class ScanViewModel(
                 if (items == null) {
                     BetterScan.SignedOut
                 } else {
-                    show(items, ScanSource.CLAUDE)
+                    show(items.map { ScanCandidate(it, ScanCheck.Known) }, ScanSource.CLAUDE)
                     BetterScan.Done
                 }
             } catch (refused: HttpError) {
@@ -197,13 +206,13 @@ class ScanViewModel(
     private fun edit(key: Long, change: (ReviewItem) -> ReviewItem) =
         _state.update { state -> state.copy(items = state.items.map { if (it.key == key) change(it) else it }) }
 
-    fun rename(key: Long, name: String) = edit(key) { it.copy(name = name) }
+    fun rename(key: Long, name: String) = edit(key) { it.copy(name = name, check = ScanCheck.Known) }
 
     fun setQuantity(key: Long, quantity: Int) = edit(key) { it.copy(quantity = quantity.coerceIn(1, SCAN_QUANTITY_MAX)) }
 
     fun remove(key: Long) = _state.update { state -> state.copy(items = state.items.filterNot { it.key == key }) }
 
-    fun addLine() = _state.update { state -> state.copy(items = state.items + ReviewItem(nextKey++, "", 1)) }
+    fun addLine() = _state.update { state -> state.copy(items = state.items + ReviewItem(nextKey++, "", 1, ScanCheck.Known)) }
 
     /** Adds every valid row, top to bottom, as the composer would (a name already on the list isn't added twice). */
     fun addAll() {
@@ -351,6 +360,17 @@ private fun ReviewRow(index: Int, item: ReviewItem, onRename: (Long, String) -> 
                     }
                 },
             )
+            when (val check = item.check) {
+                is ScanCheck.Snapped -> Text(
+                    "Read as “${check.read}”", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("scan_snapped_$index"),
+                )
+                ScanCheck.Unsure -> Text(
+                    "? Unknown word: check it", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("scan_unsure_$index"),
+                )
+                ScanCheck.Known -> Unit
+            }
             if (!item.valid && item.name.isNotBlank()) {
                 Text("Too long: up to $ITEM_NAME_MAX characters", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }

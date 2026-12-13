@@ -1,7 +1,21 @@
 package com.lmerynda.shoppinglist.domain
 
-/** One line of text read from a photo. [cutOff]: it touches the photo's edge, so it is probably only part of a line. */
-data class ScanLine(val text: String, val cutOff: Boolean = false)
+/** Where a line sits on the photo, in pixels. */
+data class LineBox(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val height: Int get() = bottom - top
+
+    /** It touches the edge of a [width] x [height] photo, so the line probably goes on past it. */
+    fun touchesEdge(width: Int, height: Int): Boolean {
+        val margin = maxOf(4, minOf(width, height) / 200)
+        return left <= margin || top <= margin || right >= width - margin || bottom >= height - margin
+    }
+}
+
+/**
+ * One line of text read from a photo. [cutOff]: it touches the photo's edge, so it is probably only part of a line.
+ * [box]: where it is, when the reader says.
+ */
+data class ScanLine(val text: String, val cutOff: Boolean = false, val box: LineBox? = null)
 
 /** A candidate item from a photo, before the shopper reviews it. */
 data class ScannedItem(val name: String, val quantity: Int)
@@ -28,7 +42,7 @@ private val STRAY_EDGES = Regex("""^[\s!?.,;:*\-–—]+|[\s!?.,;:*\-–—]+$""
  */
 fun cleanScannedLines(lines: List<ScanLine>): List<ScannedItem> {
     val items = LinkedHashMap<String, ScannedItem>()
-    for (line in lines) {
+    for (line in joinRowFragments(lines)) {
         if (line.cutOff) continue
         val item = cleanScannedLine(line.text) ?: continue
         val key = normalizeItemName(item.name)
@@ -36,6 +50,40 @@ fun cleanScannedLines(lines: List<ScanLine>): List<ScannedItem> {
         items[key] = if (earlier == null) item else earlier.copy(quantity = maxOf(earlier.quantity, item.quantity))
     }
     return items.values.toList()
+}
+
+/**
+ * A quantity or a note written away from its item ("JAJKA      2x") comes back as a line of its own, which alone
+ * reads as nothing. Each such fragment joins the line beside it, the one sharing most of its height, in reading order.
+ * Two names side by side stay apart: only lines with no name of their own are joined.
+ */
+fun joinRowFragments(lines: List<ScanLine>): List<ScanLine> {
+    val fragments = lines.filter { it.box != null && !it.cutOff && cleanScannedLine(it.text) == null && it.text.isNotBlank() }
+    if (fragments.isEmpty()) return lines
+    val joined = lines.filterNot { it in fragments }.toMutableList()
+    for (fragment in fragments) {
+        val box = fragment.box!!
+        val target = joined.indices
+            .filter { joined[it].box != null }
+            .maxByOrNull { overlap(box, joined[it].box!!) }
+            ?.takeIf { overlap(box, joined[it].box!!) >= 0.5 }
+            ?: continue
+        val line = joined[target]
+        val other = line.box!!
+        val text = if (box.left >= other.left) "${line.text} ${fragment.text}" else "${fragment.text} ${line.text}"
+        joined[target] = line.copy(
+            text = text,
+            box = LineBox(minOf(box.left, other.left), minOf(box.top, other.top), maxOf(box.right, other.right), maxOf(box.bottom, other.bottom)),
+        )
+    }
+    return joined
+}
+
+/** How much two lines share vertically, over the shorter one's height. */
+private fun overlap(a: LineBox, b: LineBox): Double {
+    val shared = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
+    val shorter = minOf(a.height, b.height)
+    return if (shared <= 0 || shorter <= 0) 0.0 else shared.toDouble() / shorter
 }
 
 /** One line as an item, or null when nothing that reads as a name is left. */
