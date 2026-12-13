@@ -40,15 +40,29 @@ private val HEADINGS = listOf("zakupy", "lista", "shopping", "groceries", "kupic
 /** Similarity at or above this snaps a read name to a known word; picked from the scan fixtures (ScanVocabularyTest). */
 const val SNAP_SIMILARITY = 0.72
 
+/**
+ * Below [SNAP_SIMILARITY] a read name still snaps when it is at least this alike to a word and that word beats every
+ * other known word by [SNAP_MARGIN] ("EDUA" is 0.58 cebula and 0.43 the next word: CEBULA). The vocabulary is closed,
+ * so a reading far from everything but one word is that word. Picked from the scan fixtures and the shopper's phone
+ * readings (ScanVocabularyTest): junk such as "XYZ" or "zz" sits at 0.5, every misreading meant at 0.58 or more.
+ */
+const val SNAP_FLOOR = 0.55
+
+/** How far the best word must beat the runner-up below [SNAP_SIMILARITY]: "klej" (olej 0.63, kiwi 0.5) stays. */
+const val SNAP_MARGIN = 0.14
+
 /** The first line is a heading from this alike to a heading word ("ZAUY PL"); any other line only when nearly the word. */
 private const val FIRST_LINE_HEADING_SIMILARITY = 0.6
 private const val HEADING_SIMILARITY = 0.85
 
 /**
  * Letter pairs handwriting recognition swaps (seen in ML Kit's readings of list photos: M read as W, I as L or T,
- * B as D): swapping them costs half an edit.
+ * B as D, K as U in "CuulER", U as O in "COUER"): swapping them costs half an edit.
  */
-private val LOOKALIKES = setOf("il", "it", "ij", "lt", "mw", "mn", "uv", "bd", "ao", "ce")
+private val LOOKALIKES = setOf("il", "it", "ij", "lt", "mw", "mn", "uv", "bd", "ao", "ce", "ku", "ou")
+
+/** An I is a single stroke the reader loses or adds ("CUKIER" read as "COUER"): half an edit. */
+private fun indel(c: Char): Double = if (c == 'i') 0.5 else 1.0
 
 /** Lowercase, Polish letters as plain Latin (ą→a, ł→l, ż→z), letters and digits only: how two spellings compare. */
 fun foldForMatch(text: String): String {
@@ -64,12 +78,17 @@ private fun substitution(a: Char, b: Char, first: Boolean): Double = when {
     else -> 1.0
 }
 
-/** Damerau-Levenshtein distance (optimal string alignment) with half-cost [LOOKALIKES] and a dearer first letter. */
+/**
+ * Damerau-Levenshtein distance (optimal string alignment) with half-cost [LOOKALIKES], a half-cost lost or added I
+ * and a dearer first letter.
+ */
 fun scanDistance(a: String, b: String): Double {
-    val d = Array(a.length + 1) { i -> DoubleArray(b.length + 1) { j -> if (i == 0) j.toDouble() else if (j == 0) i.toDouble() else 0.0 } }
+    val d = Array(a.length + 1) { DoubleArray(b.length + 1) }
+    for (i in 1..a.length) d[i][0] = d[i - 1][0] + indel(a[i - 1])
+    for (j in 1..b.length) d[0][j] = d[0][j - 1] + indel(b[j - 1])
     for (i in 1..a.length) {
         for (j in 1..b.length) {
-            var best = minOf(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + substitution(a[i - 1], b[j - 1], i == 1 && j == 1))
+            var best = minOf(d[i - 1][j] + indel(a[i - 1]), d[i][j - 1] + indel(b[j - 1]), d[i - 1][j - 1] + substitution(a[i - 1], b[j - 1], i == 1 && j == 1))
             if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) best = minOf(best, d[i - 2][j - 2] + 1)
             d[i][j] = best
         }
@@ -85,8 +104,11 @@ fun scanSimilarity(read: String, known: String): Double {
     return (1 - scanDistance(a, b) / maxOf(a.length, b.length)).coerceAtLeast(0.0)
 }
 
-/** A known word a read name snaps to, and how alike they are. */
-data class VocabularyMatch(val word: String, val similarity: Double, val ownItem: Boolean)
+/**
+ * The known word closest to a read name, how alike they are, and how alike the next closest other word is
+ * ([runnerUp], over every known word, also those too short to be taken; 0 when there is none).
+ */
+data class VocabularyMatch(val word: String, val similarity: Double, val ownItem: Boolean, val runnerUp: Double)
 
 /**
  * The words a scan is checked against: the shopper's own item names first (their spelling wins), then [GROCERY_WORDS].
@@ -98,30 +120,29 @@ class ScanVocabulary(ownItems: List<String>, words: List<String> = GROCERY_WORDS
             .filter { (word, _) -> foldForMatch(word).isNotEmpty() && seen.add(foldForMatch(word)) }
     }
 
-    /** The closest known word when it is at least [SNAP_SIMILARITY] alike; null otherwise. */
-    fun match(read: String): VocabularyMatch? = closest(read)?.takeIf { it.similarity >= SNAP_SIMILARITY }
+    /**
+     * The closest known word when it is at least [SNAP_SIMILARITY] alike, or at least [SNAP_FLOOR] alike, ahead of
+     * every other word by [SNAP_MARGIN] and no shorter than the reading ("notes" is not "nuts"); null otherwise.
+     */
+    fun match(read: String): VocabularyMatch? = closest(read)?.takeIf {
+        it.similarity >= SNAP_SIMILARITY ||
+            (it.similarity >= SNAP_FLOOR && it.similarity - it.runnerUp >= SNAP_MARGIN &&
+                foldForMatch(it.word).length >= foldForMatch(read).length)
+    }
 
     /**
      * The closest known word, however far, when no other word is as close. A word shorter than the reading by more
-     * than a letter is never taken: "baterie AA" stays, not "baterie".
+     * than a letter is never taken ("baterie AA" stays, not "baterie"), but it still counts as the runner-up.
      */
     fun closest(read: String): VocabularyMatch? {
         val folded = foldForMatch(read)
         if (folded.isEmpty()) return null
-        var best: VocabularyMatch? = null
-        var tied = false
-        for ((word, own) in entries) {
-            if (folded.length - foldForMatch(word).length > 1) continue
-            val similarity = scanSimilarity(read, word)
-            val current = best
-            if (current == null || similarity > current.similarity + 1e-9) {
-                best = VocabularyMatch(word, similarity, own)
-                tied = false
-            } else if (similarity > current.similarity - 1e-9) {
-                tied = true
-            }
-        }
-        return best?.takeIf { !tied }
+        val scored = entries.map { (word, own) -> Triple(word, own, scanSimilarity(read, word)) }
+        val takeable = scored.filter { (word) -> folded.length - foldForMatch(word).length <= 1 }
+        val best = takeable.maxByOrNull { it.third } ?: return null
+        if (takeable.any { it !== best && it.third > best.third - 1e-9 }) return null
+        val runnerUp = scored.filter { it !== best }.maxOfOrNull { it.third } ?: 0.0
+        return VocabularyMatch(best.first, best.third, best.second, runnerUp)
     }
 }
 

@@ -77,6 +77,63 @@ class ScanVocabularyTest {
     }
 
     @Test
+    fun aFarReadingNearOnlyOneWordSnaps() {
+        // The shopper's phone, 2026-12-13: below 0.72, but far ahead of every other word.
+        val cases = listOf(
+            Triple("COUER", "cukier", 0.75), // U read as O, K as U, the I lost: at 0.72 on its own
+            Triple("EDUA", "cebula", 7.0 / 12), // C lost, B read as D, L lost
+            Triple("yodynki", "rodzynki", 11.0 / 16), // R read as y, Z lost
+        )
+        for ((read, word, similarity) in cases) {
+            val match = builtIn.match(read)!!
+            assertEquals(read, word, match.word)
+            assertEquals(read, similarity, match.similarity, 1e-9)
+            assertTrue(read, match.similarity - match.runnerUp >= SNAP_MARGIN)
+        }
+        assertEquals(3.0 / 7, builtIn.match("EDUA")!!.runnerUp, 1e-9) // cukinia
+        assertEquals(0.5, builtIn.match("yodynki")!!.runnerUp, 1e-9) // mandarynki
+        assertTrue(builtIn.match("EDUA")!!.similarity < SNAP_SIMILARITY)
+    }
+
+    @Test
+    fun brandsAndJunkStayUnknown() {
+        for (read in listOf("Pampers", "Duracell", "prezent", "XYZQ", "XYZ", "zz", "ab", "Q", "notes")) {
+            assertNull(read, snap(read))
+        }
+        // Pampers is 0.71 peppers, but papier is 0.64: too close to call.
+        val pampers = builtIn.closest("Pampers")!!
+        assertEquals("peppers", pampers.word)
+        assertTrue(pampers.similarity - pampers.runnerUp < SNAP_MARGIN)
+        // XYZ is ahead of everything else, but no nearer to ryż than junk ever is.
+        assertEquals(0.5, builtIn.closest("XYZ")!!.similarity, 1e-9)
+    }
+
+    @Test
+    fun aCloseRunnerUpStopsAFarSnap() {
+        // EDUA is 0.58 cebula either way; cebulka at 0.5 is too close behind it, cola at 0.38 is not.
+        assertEquals("cebula", ScanVocabulary(emptyList(), listOf("cebula", "cola")).match("EDUA")?.word)
+        assertNull(ScanVocabulary(emptyList(), listOf("cebula", "cebulka")).match("EDUA"))
+        assertEquals(0.5, ScanVocabulary(emptyList(), listOf("cebula", "cebulka")).closest("EDUA")!!.runnerUp, 1e-9)
+        // A word too short to be taken still counts against the one that is: "baterie AA" is not batteries.
+        assertEquals(0.778, builtIn.closest("baterie AA")!!.runnerUp, 1e-3)
+        assertNull(snap("baterie AA"))
+    }
+
+    @Test
+    fun aFarSnapShowsWhatWasRead() {
+        val items = listOf(ScannedItem("COUER", 1), ScannedItem("EDUA", 2), ScannedItem("yodynki", 1), ScannedItem("Pampers", 1))
+        assertEquals(
+            listOf(
+                ScanCandidate(ScannedItem("CUKIER", 1), ScanCheck.Snapped("COUER")),
+                ScanCandidate(ScannedItem("CEBULA", 2), ScanCheck.Snapped("EDUA")),
+                ScanCandidate(ScannedItem("rodzynki", 1), ScanCheck.Snapped("yodynki")),
+                ScanCandidate(ScannedItem("Pampers", 1), ScanCheck.Unsure),
+            ),
+            checkScannedItems(items, builtIn),
+        )
+    }
+
+    @Test
     fun aTieSnapsToNeither() {
         assertNull(ScanVocabulary(emptyList(), listOf("kawa", "kasa")).match("kaxa"))
     }
@@ -127,8 +184,8 @@ class ScanVocabularyTest {
     }
 
     /**
-     * Picks [SNAP_SIMILARITY]: every reading ML Kit made of the fixtures on the emulator, plus the shopper's phone
-     * reading of a real whiteboard (2026-12-13), each with the word meant (null: must not snap).
+     * Picks [SNAP_SIMILARITY], [SNAP_FLOOR] and [SNAP_MARGIN]: every reading ML Kit made of the fixtures on the emulator,
+     * plus the shopper's phone readings of real whiteboards (2026-12-13), each with the word meant (null: must not snap).
      */
     private val labelled: List<Pair<String, String?>> = listOf(
         // tests/fixtures/marker-board.jpg, as photographed, with contrast, and sharpened
@@ -140,19 +197,26 @@ class ScanVocabularyTest {
         "MAKA" to "mąka", "MASŁO" to "masło", "CUKIER" to "cukier", "CYTRYNY" to "cytryny", "POMIDORY" to "pomidory",
         // the shopper's phone
         "rodyni" to "rodzynki", "OLE J" to "olej", "JAKA" to "jajka", "CuulER" to "cukier", "CyTRYNY" to "cytryny",
-        "CEDULA" to "cebula",
-        // headings and items the dictionary doesn't have
+        "CEDULA" to "cebula", "COUER" to "cukier", "EDUA" to "cebula", "yodynki" to "rodzynki",
+        // headings, brands, junk and items the dictionary doesn't have
         "ZAKUPY PL" to null, "ZAUY PL" to null, "ZAKUpy PL" to null, "baterie AA" to null, "prezent" to null,
         "Wkręty" to null, "klej" to null, "kot" to null, "żarówka" to null, "Mleko 3,2%" to null, "karma dla kota" to null,
-        "SEK" to null, "notes" to null, "kwiaty" to null, "zapałki" to null, "BATERIE AA" to null,
+        "SEK" to null, "notes" to null, "kwiaty" to null, "zapałki" to null, "BATERIE AA" to null, "Pampers" to null,
+        "Duracell" to null, "XYZQ" to null, "XYZ" to null, "zz" to null, "ab" to null,
     )
 
-    private fun score(threshold: Double): Triple<Double, Double, Int> {
+    /** What [ScanVocabulary.match] does, with the floor and margin as given. */
+    private fun snapsAt(read: String, floor: Double, margin: Double): VocabularyMatch? = builtIn.closest(read)?.takeIf {
+        it.similarity >= SNAP_SIMILARITY ||
+            (it.similarity >= floor && it.similarity - it.runnerUp >= margin && foldForMatch(it.word).length >= foldForMatch(read).length)
+    }
+
+    private fun score(snap: (String) -> VocabularyMatch?): Triple<Double, Double, Int> {
         var snapped = 0
         var right = 0
         val meant = labelled.count { it.second != null }
         for ((read, word) in labelled) {
-            val match = builtIn.closest(read)?.takeIf { it.similarity >= threshold } ?: continue
+            val match = snap(read) ?: continue
             snapped++
             if (match.word == word) right++
         }
@@ -160,12 +224,15 @@ class ScanVocabularyTest {
     }
 
     @Test
-    fun theThresholdIsPreciseAndCatchesTheMisreadings() {
-        for (threshold in listOf(0.6, 0.65, 0.7, SNAP_SIMILARITY, 0.75, 0.8, 0.85, 0.9)) {
-            val (precision, recall, snapped) = score(threshold)
-            println("threshold %.2f: %d snapped, precision %.2f, recall %.2f".format(threshold, snapped, precision, recall))
+    fun theRuleIsPreciseAndCatchesTheMisreadings() {
+        for (floor in listOf(0.5, SNAP_FLOOR, 0.6, 0.65)) {
+            for (margin in listOf(0.1, 0.12, SNAP_MARGIN, 0.16, 0.2)) {
+                val (precision, recall, snapped) = score { snapsAt(it, floor, margin) }
+                println("floor %.2f margin %.2f: %d snapped, precision %.2f, recall %.2f".format(floor, margin, snapped, precision, recall))
+            }
         }
-        val (precision, recall) = score(SNAP_SIMILARITY)
+        for ((read, word) in labelled) assertEquals(read, word, builtIn.match(read)?.word)
+        val (precision, recall) = score { builtIn.match(it) }
         assertEquals(1.0, precision, 0.0)
         assertEquals(1.0, recall, 0.0)
     }
