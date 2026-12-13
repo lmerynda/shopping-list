@@ -41,14 +41,19 @@ private val HEADINGS = listOf("zakupy", "lista", "shopping", "groceries", "kupic
 const val SNAP_SIMILARITY = 0.72
 
 /**
- * Below [SNAP_SIMILARITY] a read name still snaps when it is at least this alike to a word and that word beats every
- * other known word by [SNAP_MARGIN] ("EDUA" is 0.58 cebula and 0.43 the next word: CEBULA). The vocabulary is closed,
- * so a reading far from everything but one word is that word. Picked from the scan fixtures and the shopper's phone
- * readings (ScanVocabularyTest): junk such as "XYZ" or "zz" sits at 0.5, every misreading meant at 0.58 or more.
+ * Below [SNAP_SIMILARITY] a read name still snaps when it is at least this alike to a word and that word beats the
+ * runner-up by [SNAP_MARGIN] ("EDUA" is 0.58 cebula and 0.43 the next word: CEBULA); the runner-up is taken among the
+ * shopper's own items first, then over every known word ([ScanVocabulary]). The vocabulary is closed, so a reading far
+ * from everything but one word is that word. Picked from the scan fixtures and the shopper's phone readings, against
+ * the dictionary and against a hundred own items (ScanVocabularyTest): junk such as "XYZ" or "zz" sits at 0.5 either
+ * way, every misreading meant at 0.58 or more.
  */
 const val SNAP_FLOOR = 0.55
 
-/** How far the best word must beat the runner-up below [SNAP_SIMILARITY]: "klej" (olej 0.63, kiwi 0.5) stays. */
+/**
+ * How far the best word must beat the runner-up below [SNAP_SIMILARITY]: "klej" (olej 0.63, kiwi 0.5) stays against
+ * the dictionary; among own items "leki" (Mleko 0.6, Limonki 0.5) stays, "EDUA" (Cebula 0.58, Cukinia 0.43) snaps.
+ */
 const val SNAP_MARGIN = 0.14
 
 /** The first line is a heading from this alike to a heading word ("ZAUY PL"); any other line only when nearly the word. */
@@ -106,12 +111,27 @@ fun scanSimilarity(read: String, known: String): Double {
 
 /**
  * The known word closest to a read name, how alike they are, and how alike the next closest other word is
- * ([runnerUp], over every known word, also those too short to be taken; 0 when there is none).
+ * ([runnerUp], over the words the match was made among, also those too short to be taken; 0 when there is none).
  */
 data class VocabularyMatch(val word: String, val similarity: Double, val ownItem: Boolean, val runnerUp: Double)
 
 /**
- * The words a scan is checked against: the shopper's own item names first (their spelling wins), then [GROCERY_WORDS].
+ * The words a scan is checked against: the shopper's own item names (their spelling wins), then [GROCERY_WORDS].
+ *
+ * A reading is matched in two stages under one rule (at least [SNAP_SIMILARITY] alike; or at least [SNAP_FLOOR] alike,
+ * [SNAP_MARGIN] ahead of the runner-up and no shorter than the reading):
+ * 1. Against the shopper's own items alone, the runner-up taken among own items only. They are few (about a hundred)
+ *    and what the shopper actually buys, so a dictionary word near a far reading doesn't stop it snapping to their
+ *    item. The floor and margin stay the dictionary's: against a hundred real own items junk still sits at 0.5 (XYZ
+ *    to Ryż, zz to Pizza, Pampers to Pomidory, prezent to Parmezan) and every misreading meant at 0.58 or more, and
+ *    an own runner-up 0.1 behind ("leki": Mleko 0.6, Limonki 0.5) is still a guess (ScanOwnItemsTest). The price: a
+ *    word in neither list that is near only one own item snaps to it ("klej" to Olej, "Lego" to Mleko), shown as
+ *    "Read as …" so the shopper sees it.
+ * 2. Otherwise the rule over every known word, as before own items came first: the runner-up taken over own items and
+ *    dictionary words together, so two near-tied own items ("Cebula", "Cebulka") stop a far snap. Stage 2 also
+ *    decides when an own item snapped in stage 1 but a dictionary word at [SNAP_SIMILARITY] or more is strictly closer:
+ *    the board says "MLEKO" and the shopper has only "Mleczko" (0.71), or "jajko" and they have only "Jajka" (0.9).
+ *    The reading is then that word, not a looser own item. A tie goes to the own item.
  */
 class ScanVocabulary(ownItems: List<String>, words: List<String> = GROCERY_WORDS) {
     private val entries: List<Pair<String, Boolean>> = run {
@@ -119,26 +139,39 @@ class ScanVocabulary(ownItems: List<String>, words: List<String> = GROCERY_WORDS
         (ownItems.map { it.trim() to true } + words.map { it to false })
             .filter { (word, _) -> foldForMatch(word).isNotEmpty() && seen.add(foldForMatch(word)) }
     }
+    private val own = entries.filter { it.second }
+    private val dictionary = entries.filter { !it.second }
 
-    /**
-     * The closest known word when it is at least [SNAP_SIMILARITY] alike, or at least [SNAP_FLOOR] alike, ahead of
-     * every other word by [SNAP_MARGIN] and no shorter than the reading ("notes" is not "nuts"); null otherwise.
-     */
-    fun match(read: String): VocabularyMatch? = closest(read)?.takeIf {
-        it.similarity >= SNAP_SIMILARITY ||
-            (it.similarity >= SNAP_FLOOR && it.similarity - it.runnerUp >= SNAP_MARGIN &&
-                foldForMatch(it.word).length >= foldForMatch(read).length)
+    /** The own item (stage 1) or known word (stage 2) a reading snaps to, as the class describes; null otherwise. */
+    fun match(read: String): VocabularyMatch? {
+        val mine = closestAmong(read, own)?.takeIf { snaps(read, it) }
+        val word = takeable(read, scored(read, dictionary)).maxOfOrNull { it.third } ?: 0.0
+        if (mine != null && (word < SNAP_SIMILARITY || word <= mine.similarity)) return mine
+        return closest(read)?.takeIf { snaps(read, it) }
     }
 
+    private fun snaps(read: String, match: VocabularyMatch): Boolean =
+        match.similarity >= SNAP_SIMILARITY ||
+            (match.similarity >= SNAP_FLOOR && match.similarity - match.runnerUp >= SNAP_MARGIN &&
+                foldForMatch(match.word).length >= foldForMatch(read).length)
+
     /**
-     * The closest known word, however far, when no other word is as close. A word shorter than the reading by more
-     * than a letter is never taken ("baterie AA" stays, not "baterie"), but it still counts as the runner-up.
+     * The closest known word, own items and dictionary words together, however far, when no other word is as close. A
+     * word shorter than the reading by more than a letter is never taken ("baterie AA" stays, not "baterie"), but it
+     * still counts as the runner-up.
      */
-    fun closest(read: String): VocabularyMatch? {
-        val folded = foldForMatch(read)
-        if (folded.isEmpty()) return null
-        val scored = entries.map { (word, own) -> Triple(word, own, scanSimilarity(read, word)) }
-        val takeable = scored.filter { (word) -> folded.length - foldForMatch(word).length <= 1 }
+    fun closest(read: String): VocabularyMatch? = closestAmong(read, entries)
+
+    private fun scored(read: String, among: List<Pair<String, Boolean>>) =
+        among.map { (word, own) -> Triple(word, own, scanSimilarity(read, word)) }
+
+    private fun takeable(read: String, scored: List<Triple<String, Boolean, Double>>) =
+        scored.filter { (word) -> foldForMatch(read).length - foldForMatch(word).length <= 1 }
+
+    private fun closestAmong(read: String, among: List<Pair<String, Boolean>>): VocabularyMatch? {
+        if (foldForMatch(read).isEmpty()) return null
+        val scored = scored(read, among)
+        val takeable = takeable(read, scored)
         val best = takeable.maxByOrNull { it.third } ?: return null
         if (takeable.any { it !== best && it.third > best.third - 1e-9 }) return null
         val runnerUp = scored.filter { it !== best }.maxOfOrNull { it.third } ?: 0.0

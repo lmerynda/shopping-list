@@ -66,6 +66,19 @@ class ScanReadingsTest {
     }
 
     @Test
+    fun theMarkerBoardAgainstTheShoppersOwnItemsTakesTheirSpelling() {
+        val items = checkScannedItems(cleanScannedLines(reading("marker-board")), ScanVocabulary(SHOPPER_ITEMS))
+        assertEquals(
+            listOf(
+                "Rodzynki" to 1, "Maka" to 1, "Olej" to 1, "Jajka" to 2, "Masło" to 1, "Cukier" to 1, "Cytryny" to 1,
+                "Pomidory" to 1, "Cebula" to 1, "BATERIE AA" to 1,
+            ),
+            items.map { it.item.name to it.item.quantity },
+        )
+        assertEquals(listOf("BATERIE AA"), items.filter { it.check == ScanCheck.Unsure }.map { it.item.name })
+    }
+
+    @Test
     fun theShoppersPhoneReading() {
         // The lines the official app showed for a real whiteboard on 2026-12-13 (the photo itself stays out of the repo).
         val read = listOf("rodyni", "MAKA", "OLE J", "JAKA", "CuulER", "CyTRYNY", "CEDULA", "ZAKUpy PL")
