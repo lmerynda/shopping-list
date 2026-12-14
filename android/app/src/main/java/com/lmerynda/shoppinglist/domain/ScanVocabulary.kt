@@ -20,7 +20,7 @@ val GROCERY_WORDS: List<String> = """
     mąka cukier sól pieprz olej oliwa ocet ryż makaron kasza płatki owsianka musli kakao kawa herbata miód dżem
     ketchup musztarda majonez sos przyprawy cynamon wanilia proszek soda żelatyna budyń kisiel czekolada ciastka
     herbatniki chipsy paluszki orzeszki
-    mięso kurczak filet indyk wołowina wieprzowina schab boczek kiełbasa parówki szynka salami pasztet mielone
+    mięso mięsa kurczak filet indyk wołowina wieprzowina schab boczek kiełbasa parówki szynka salami pasztet mielone
     ryba łosoś tuńczyk dorsz śledź krewetki
     woda sok soki napój piwo wino cola lemoniada
     lody mrożonki pizza pierogi

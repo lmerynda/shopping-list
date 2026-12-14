@@ -10,6 +10,8 @@ describe("spellItemName", () => {
     expect(spellItemName("maslanka")).toBe("maślanka");
     expect(spellItemName("Sol")).toBe("Sól");
     expect(spellItemName("ZELATYNA")).toBe("ŻELATYNA");
+    expect(spellItemName("Kawał miesa")).toBe("Kawał mięsa");
+    expect(spellItemName("Mieso")).toBe("Mięso");
   });
 
   test("one swap of neighbouring letters in a word of four letters or more is fixed", () => {
@@ -79,6 +81,19 @@ describe("suggestionMatches", () => {
     expect(suggestionMatches("łos", "ŁOSOŚ")).toBe(true);
     expect(suggestionMatches("zolty s", "Żółty ser")).toBe(true);
     expect(suggestionMatches("", "Mąka")).toBe(true);
+  });
+
+  test("a typo the save corrects finds the item it becomes", () => {
+    expect(suggestionMatches("cukeir", "Cukier")).toBe(true);
+    expect(suggestionMatches("CUKEIR", "Cukier")).toBe(true);
+    expect(suggestionMatches("malso", "Masło")).toBe(true);
+    expect(suggestionMatches("malso", "Masło roślinne")).toBe(true);
+    expect(suggestionMatches("kawal miesa", "Kawał mięsa")).toBe(true);
+    // Only a whole mistyped word is corrected, as on save: a partial one or an unknown word finds nothing new.
+    expect(suggestionMatches("cuke", "Cukier")).toBe(false);
+    expect(suggestionMatches("cukeir", "Cukierki")).toBe(true);
+    expect(suggestionMatches("kawa", "Kawał mięsa")).toBe(true);
+    expect(suggestionMatches("zzzq", "Cukier")).toBe(false);
   });
 
   test("it is still a prefix of the whole name, spaces and punctuation included", () => {

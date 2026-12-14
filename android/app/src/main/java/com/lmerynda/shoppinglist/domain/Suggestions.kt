@@ -35,8 +35,15 @@ private val COMBINING_MARKS = Regex("""\p{M}""")
 fun foldForSuggestion(name: String): String =
     Normalizer.normalize(normalizeItemName(name).replace('ł', 'l'), Normalizer.Form.NFD).replace(COMBINING_MARKS, "")
 
-/** Whether a suggestion fits what was typed: its folded name starts with the folded query ("mak", "mą" → "Mąka"). */
-fun suggestionMatches(query: String, name: String): Boolean = foldForSuggestion(name).startsWith(foldForSuggestion(query))
+/**
+ * Whether a suggestion fits what was typed: its folded name starts with the folded query ("mak", "mą" → "Mąka"), or
+ * with the folded query in the spelling it would be saved in ("cukeir" → "Cukier"), so a typo the save corrects finds
+ * the item it will become. Port of `suggestionMatches` in `src/lib/itemSpelling.ts`.
+ */
+fun suggestionMatches(query: String, name: String): Boolean {
+    val folded = foldForSuggestion(name)
+    return folded.startsWith(foldForSuggestion(query)) || folded.startsWith(foldForSuggestion(spellItemName(query)))
+}
 
 /**
  * The server's `getItemSuggestions` scoring, on the device: the dictionary (every name ever added, like

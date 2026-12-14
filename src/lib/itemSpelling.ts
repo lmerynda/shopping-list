@@ -17,7 +17,7 @@ export const GROCERY_WORDS: readonly string[] = `
     mąka cukier sól pieprz olej oliwa ocet ryż makaron kasza płatki owsianka musli kakao kawa herbata miód dżem
     ketchup musztarda majonez sos przyprawy cynamon wanilia proszek soda żelatyna budyń kisiel czekolada ciastka
     herbatniki chipsy paluszki orzeszki
-    mięso kurczak filet indyk wołowina wieprzowina schab boczek kiełbasa parówki szynka salami pasztet mielone
+    mięso mięsa kurczak filet indyk wołowina wieprzowina schab boczek kiełbasa parówki szynka salami pasztet mielone
     ryba łosoś tuńczyk dorsz śledź krewetki
     woda sok soki napój piwo wino cola lemoniada
     lody mrożonki pizza pierogi
@@ -66,9 +66,14 @@ export function foldForSuggestion(name: string): string {
   return normalizeItemName(name).replaceAll("ł", "l").normalize("NFD").replace(/\p{M}/gu, "");
 }
 
-/** Whether a suggestion fits what was typed: its folded name starts with the folded query ("mak", "mą" → "Mąka"). */
+/**
+ * Whether a suggestion fits what was typed: its folded name starts with the folded query ("mak", "mą" → "Mąka"), or
+ * with the folded query in the spelling it would be saved in ("cukeir" → "Cukier"), so a typo the save corrects finds
+ * the item it will become.
+ */
 export function suggestionMatches(query: string, name: string): boolean {
-  return foldForSuggestion(name).startsWith(foldForSuggestion(query));
+  const folded = foldForSuggestion(name);
+  return folded.startsWith(foldForSuggestion(query)) || folded.startsWith(foldForSuggestion(spellItemName(query)));
 }
 
 function upperShare(text: string): number {

@@ -279,6 +279,17 @@ describe("migration 009_respell_item_names", () => {
     expect([await snapshot(), await histories()]).toEqual(first);
   });
 
+  test("migration 010 respells names stored before the dictionary had mięsa", async () => {
+    const id = randomUUID();
+    await insertItem(id, listId, "Kawał miesa", "completed", 1);
+    await insertHistory("user_item_history", owner, "Kawał miesa", "kawał miesa", 2, 20);
+    await pool.query("DELETE FROM schema_migrations WHERE version = '010_respell_item_names_miesa'");
+    await runMigrations(pool);
+    expect((await items()).get(id)).toMatchObject({ name: "Kawał mięsa", normalized_name: "kawał mięsa", deleted_at: null });
+    const history = await pool.query("SELECT display_name, normalized_name FROM user_item_history WHERE user_id = $1", [owner]);
+    expect(history.rows).toEqual([{ display_name: "Kawał mięsa", normalized_name: "kawał mięsa" }]);
+  });
+
   test("an empty database migrates", async () => {
     await pool.query("TRUNCATE items, user_item_history, list_item_history");
     await pool.query("DELETE FROM schema_migrations WHERE version = '009_respell_item_names'");

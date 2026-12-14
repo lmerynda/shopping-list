@@ -34,7 +34,7 @@ const spellingNames = [
   'BATERIE AA', 'Pampers 4', '2x', 'Mąka, cukier', 'MASLO  ROSLINNE', 'Maka tortowa', 'ser żółty', 'Maka\u00a0tortowa',
   'Maka\u3000tortowa', 'Maka\ttortowa\nCukeir', ' Maka ', '\u00a0Maka', 'Maka\u200b', 'ma\u0328ka', 'Maka-tortowa', "Maka'",
   'Maka2', 'Mąąka', 'Mkaa', 'aMka', 'Zelatyna', 'zelatyna', 'Zólty', 'Lososs', 'Losos', 'LOSOS', 'losos', 'Sledz',
-  'Tunczyk', 'Drozdze', 'DROZDZE', 'Dzem', 'Miod', 'Ryz', 'Ryż', 'RYZ', 'Budyn', 'Mieso', 'Wolowina', 'Platki', 'Plyn',
+  'Tunczyk', 'Drozdze', 'DROZDZE', 'Dzem', 'Miod', 'Ryz', 'Ryż', 'RYZ', 'Budyn', 'Mieso', 'Miesa', 'Kawał miesa', 'KAWAL MIESA', 'Wolowina', 'Platki', 'Plyn',
   'Gabki', 'Reczniki', 'Napoj', 'Mrozonki', 'Wisnie', 'Sliwki', 'Ogorek', 'Brokul', 'Salata', 'Kielki', 'Baklazan',
   'Proszek', 'Ketchup', 'Mango', 'Melon', 'Milk', 'Mlik', 'Imlk', 'Suagr', 'Sguar', 'Butetr', 'Chesee', 'Tomatoe',
   'İstanbul', 'Maka 𝐀', '𝐀Maka', 'MAKA mąka Maka', 'Maka   Cukeir   Sol', 'ǅaka', 'Ǆ', 'Ⓜaka',
@@ -70,10 +70,10 @@ const suggestionFolds = [...new Set([...spellingNames, ...GROCERY_WORDS, ...GROC
 const suggestionQueries = [
   "", " ", "mak", "MAK", "mą", "MĄ", "mąka", "maka", "ma k", "sol", "sól", "SÓL", "maslo", "masło", "MASLO", "masl", "łos",
   "losos", "zol", "żół", "zolty s", "zółty ser", "jabl", "jabłk", "ser", "sel", "a", "ą", "ka", "akm", "mąkaa", "x",
-  "ı", "i", "istanbul", "cre", "crème", "creme f", "ma\u0328", "\u0328", "2", "pampers 4", "牛", "𝐀",
+  "ı", "i", "istanbul", "cukeir", "CUKEIR", "cuke", "malso", "kawal miesa", "miesa", "kawa", "cre", "crème", "creme f", "ma\u0328", "\u0328", "2", "pampers 4", "牛", "𝐀",
 ];
 const suggestionNames = ["Mąka", "Mąka tortowa", "Makaron", "Sól", "Solanka", "Masło", "Masło roślinne", "Maślanka", "Łosoś",
-  "Żółty ser", "Jabłka", "Ser", "Seler", "Crème fraîche", "İstanbul tea", "Pampers 4", "牛乳", "𝐀Maka", "Milk", "Kasza"];
+  "Żółty ser", "Jabłka", "Ser", "Seler", "Crème fraîche", "İstanbul tea", "Pampers 4", "牛乳", "𝐀Maka", "Milk", "Kasza", "Cukier", "Kawał mięsa", "Mięsa", "Kawa"];
 const suggestionMatchCases = suggestionQueries.flatMap((query) =>
   suggestionNames.map((name) => [query, name, suggestionMatches(query, name)]));
 const spelling = {

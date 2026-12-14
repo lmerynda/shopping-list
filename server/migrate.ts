@@ -20,7 +20,11 @@ export const WRITE_LOCK = 7_406_001;
  * recorded in schema_migrations under its name, like a file, and runs once in its own transaction.
  */
 export type CodeMigrations = Record<string, (db: Queryable) => Promise<void>>;
-export const CODE_MIGRATIONS: CodeMigrations = { "009_respell_item_names": respellItemNames };
+export const CODE_MIGRATIONS: CodeMigrations = {
+  "009_respell_item_names": respellItemNames,
+  // The dictionary gained "mięsa": the same respelling again, so names stored as "Kawał miesa" take it.
+  "010_respell_item_names_miesa": respellItemNames,
+};
 
 const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), "migrations");
 const HOUSEHOLDS_TO_LISTS_MIGRATION = "003_migrate_households_to_lists.sql";
