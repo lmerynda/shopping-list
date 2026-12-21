@@ -18,10 +18,13 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.lmerynda.shoppinglist.BuildConfig
 import com.lmerynda.shoppinglist.domain.LineBox
 import com.lmerynda.shoppinglist.domain.ScanLine
+import com.lmerynda.shoppinglist.domain.ScanRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -50,7 +53,7 @@ fun scanPhotoDir(context: Context): File = checkNotNull(context.getExternalFiles
  */
 suspend fun loadPhoto(context: Context, uri: Uri): Bitmap = withContext(Dispatchers.IO) {
     val source = ImageDecoder.createSource(context.contentResolver, uri)
-    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+    val photo = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
         // Software pixels: ML Kit and JPEG encoding both read them.
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         val longest = max(info.size.width, info.size.height)
@@ -59,6 +62,9 @@ suspend fun loadPhoto(context: Context, uri: Uri): Bitmap = withContext(Dispatch
             decoder.setTargetSize((info.size.width * scale).roundToInt(), (info.size.height * scale).roundToInt())
         }
     }
+    // The review draws strips of it at about a third of their size: without smaller copies thin strokes break up.
+    photo.setHasMipMap(true)
+    photo
 }
 
 /** The text reader isn't on the phone and couldn't be fetched (no connection, or Play services refused). */
@@ -103,47 +109,55 @@ private suspend fun ensureTextReader(context: Context, recognizer: com.google.ml
     if (installed != true) throw TextReaderUnavailable()
 }
 
+/** What ML Kit read from a photo: its lines, top to bottom, and [json], the same as recorded for debugging. */
+class PhotoReading(val lines: List<ScanLine>, val json: JSONObject)
+
 /**
  * Reads the photo's text on the phone with ML Kit (Play services' Latin model, which covers Polish letters): every
  * line, top to bottom, marked [ScanLine.cutOff] when it touches the photo's edge. In the official app the first scan
- * may wait for Play services to fetch the model; the dev app has it bundled. The raw reading is logged and saved in
- * [scanPhotoDir], beside the camera photo when [photoUri] is one ([recordReading]).
+ * may wait for Play services to fetch the model; the dev app has it bundled.
  */
-suspend fun readLines(context: Context, photo: Bitmap, photoUri: Uri): List<ScanLine> {
+suspend fun readPhoto(context: Context, photo: Bitmap): PhotoReading {
     val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     try {
         if (!BuildConfig.TEXT_MODEL_BUNDLED) ensureTextReader(context, recognizer, limitMillis = 90_000)
         val text: Text = recognizer.process(InputImage.fromBitmap(photo, 0)).await()
-        recordReading(context, photoUri, photo, text)
-        return text.textBlocks.flatMap { it.lines }
+        val lines = text.textBlocks.flatMap { it.lines }
             .sortedBy { it.boundingBox?.centerY() ?: 0 }
             .map { line ->
                 val box = line.boundingBox?.let { LineBox(it.left, it.top, it.right, it.bottom) }
                 ScanLine(line.text, box?.touchesEdge(photo.width, photo.height) == true, box)
             }
+        return PhotoReading(lines, readingJson(photo, text))
     } finally {
         recognizer.close()
     }
 }
 
-/**
- * Logs what ML Kit read, one JSON line per photo (tag ScanReading), in every build, and saves the same JSON in
- * [scanPhotoDir] ([saveScanReading]): every line with its text, box and confidence, nothing else. A list misread in
- * the field, even by the official release app, becomes a test fixture from one `adb pull` of that folder; the log line
- * alone rolls out of a phone's log buffer within minutes.
- */
-private suspend fun recordReading(context: Context, photoUri: Uri, photo: Bitmap, text: Text) {
-    val lines = org.json.JSONArray()
+/** Every line ML Kit read, with its text, box and confidence. */
+private fun readingJson(photo: Bitmap, text: Text): JSONObject {
+    val lines = JSONArray()
     for (line in text.textBlocks.flatMap { it.lines }) {
         val box = line.boundingBox
         lines.put(
-            org.json.JSONObject()
+            JSONObject()
                 .put("text", line.text)
-                .put("box", org.json.JSONArray(listOf(box?.left, box?.top, box?.right, box?.bottom)))
+                .put("box", JSONArray(listOf(box?.left, box?.top, box?.right, box?.bottom)))
                 .put("confidence", line.confidence.toDouble()),
         )
     }
-    val json = org.json.JSONObject().put("width", photo.width).put("height", photo.height).put("lines", lines).toString()
+    return JSONObject().put("width", photo.width).put("height", photo.height).put("lines", lines)
+}
+
+/**
+ * Logs a reading, one JSON line per photo (tag ScanReading), in every build, and saves the same JSON in
+ * [scanPhotoDir] ([saveScanReading]), beside the camera photo when [photoUri] is one: what ML Kit read and the [rows]
+ * the review opened with. A list misread in the field, even by the official release app, becomes a test fixture from
+ * one `adb pull` of that folder, and scripts/scan-trial.ts scores the rows; the log line alone rolls out of a phone's
+ * log buffer within minutes.
+ */
+suspend fun recordReading(context: Context, photoUri: Uri, reading: PhotoReading, rows: List<ScanRow>) {
+    val json = reading.json.put("rows", rowsJson(rows)).toString()
     Log.i("ScanReading", json)
     val cameraPhoto = photoUri.authority == context.packageName + ".scans"
     withContext(Dispatchers.IO) {

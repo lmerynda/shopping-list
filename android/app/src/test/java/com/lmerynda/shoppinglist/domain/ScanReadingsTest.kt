@@ -2,6 +2,7 @@ package com.lmerynda.shoppinglist.domain
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -125,5 +126,108 @@ class ScanReadingsTest {
             listOf("rodzynki", "MĄKA", "OLEJ", "JAJKA", "CUKIER", "CYTRYNY", "CEBULA"),
             checkScannedItems(read.map { ScannedItem(it, 1) }, ScanVocabulary(emptyList())).map { it.item.name },
         )
+    }
+
+    // Where nothing was read: the table on the "Better scan" spec page.
+
+    private val width = 1000
+    private val height = 4000
+
+    /** The review, top to bottom, with "_" for an unread spot. */
+    private fun review(lines: List<ScanLine>, width: Int = this.width, height: Int = this.height) =
+        scanRows(lines, ScanVocabulary(emptyList()), width, height).map { if (it is ScanRow.Read) it.candidate.item.name else "_" }
+
+    /** Lines 100 apart and 60 high; a null is a line the phone lost. */
+    private fun list(vararg names: String?) =
+        names.mapIndexedNotNull { row, name -> name?.let { ScanLine(it, box = LineBox(100, 100 * row + 20, 500, 100 * row + 80)) } }
+
+    @Test
+    fun everyLineLostOnTheFiveReadingsLeavesASpotAndNoOtherSpotShows() {
+        assertEquals(
+            listOf("rodzynki", "MĄKA", "_", "JAJKA", "_", "CUKIER", "CYTRYNY", "_", "CEBULA"), // OLEJ, MASŁO, POMIDORY
+            review(reading("field-whiteboard"), 1538, 2048),
+        )
+        assertEquals(
+            listOf("rodzynki", "_", "OLEJ", "JAJKA", "MASŁO", "CUKIER", "CYTRYNY", "POMIDORY", "CEBULA"), // MĄKA
+            review(reading("marker-board-sharp"), 900, 1200),
+        )
+        assertEquals(board.map { it.first } + "BATERIE AA", review(reading("marker-board"), 900, 1200))
+        assertEquals(board.map { it.first }, review(reading("marker-board-contrast"), 900, 1200))
+        assertEquals(board.map { it.first }, review(reading("whiteboard-list"), 600, 800))
+    }
+
+    @Test
+    fun theStripsOnTheRealBoardHoldTheHandwriting() {
+        val rows = scanRows(reading("field-whiteboard"), ScanVocabulary(emptyList()), 1538, 2048)
+        // Where the lost words are on the photo, measured by hand: OLEJ, MASŁO, POMIDORY.
+        val written = listOf(LineBox(265, 575, 705, 755), LineBox(330, 1000, 765, 1170), LineBox(280, 1640, 1155, 1790))
+        val spots = rows.filterIsInstance<ScanRow.Unread>().map { it.strip }
+        assertEquals(3, spots.size)
+        for ((word, strip) in written.zip(spots)) {
+            assertTrue("$word in $strip", strip.left <= word.left && strip.top <= word.top && strip.right >= word.right && strip.bottom >= word.bottom)
+        }
+        // JAJKA's lost "2x", far right (its middle at 1220, 925), is still on JAJKA's strip.
+        val eggs = rows[3].strip!!
+        assertTrue("$eggs", eggs.right >= 1340 && 925 in eggs.top..eggs.bottom)
+    }
+
+    @Test
+    fun noLinesNoRows() {
+        assertEquals(emptyList<String>(), review(emptyList()))
+        assertEquals(emptyList<LineBox>(), findUnreadSpots(emptyList()))
+        // Lines without places, or a list lying on one height, can't show a gap.
+        assertEquals(listOf("ser", "mleko", "chleb", "masło"), review(listOf("ser", "mleko", "chleb", "masło").map { ScanLine(it) }))
+        assertEquals(emptyList<LineBox>(), findUnreadSpots(List(5) { ScanLine("ser", box = LineBox(100 * it, 20, 100 * it + 90, 80)) }))
+    }
+
+    @Test
+    fun noSpotUnderFourRows() {
+        assertEquals(listOf("ser", "mleko", "chleb"), review(list("ser", "mleko", null, "chleb")))
+        assertEquals(listOf("ser", "mleko", "_", "chleb", "masło"), review(list("ser", "mleko", null, "chleb", "masło")))
+    }
+
+    @Test
+    fun aStepIsASpotOnlyAboveOnePointSixOfTheUsualOne() {
+        fun steps(last: Int) = findUnreadSpots(listOf(0, 100, 200, 200 + last).map { ScanLine("ser", box = LineBox(100, it, 500, it + 60)) }).size
+        assertEquals(0, steps(160))
+        assertEquals(1, steps(161))
+    }
+
+    @Test
+    fun aLostFirstOrLastLineLeavesNoSpot() {
+        assertEquals(listOf("mleko", "chleb", "masło", "ryż"), review(list(null, "mleko", "chleb", "masło", "ryż")))
+        assertEquals(listOf("ser", "mleko", "chleb", "masło"), review(list("ser", "mleko", "chleb", "masło", null)))
+        // Under a heading that was read, a lost first line does.
+        assertEquals(listOf("_", "mleko", "chleb", "masło"), review(list("ZAKUPY", null, "mleko", "chleb", "masło")))
+    }
+
+    @Test
+    fun linesLostInARowAreOneSpotAndTwelveSpotsAreTwelve() {
+        assertEquals(listOf("ser", "mleko", "_", "chleb", "masło"), review(list("ser", "mleko", null, null, null, "chleb", "masło")))
+        val words = GROCERY_WORDS.filter { it.length > 5 }.distinctBy { foldForMatch(it) }.take(40)
+        val lines = list(*words.mapIndexed { i, word -> word.takeUnless { i in 3..36 && i % 3 == 0 } }.toTypedArray())
+        assertEquals(12, findUnreadSpots(lines).size)
+        assertEquals(words.mapIndexed { i, word -> if (i in 3..36 && i % 3 == 0) "_" else word }, review(lines))
+    }
+
+    @Test
+    fun aRowWithNoNameLeftIsASpot() {
+        // A lone "12x" whose item was lost, and a line of which the photo's edge left only a part.
+        val quantity = list("żurek", "mąka", "12x", "śledź", "gruszki")
+        assertEquals(listOf("_"), review(quantity).filter { it == "_" })
+        assertEquals("_", review(quantity)[2])
+        val cut = list("ser", "mleko", "asło", "chleb", "ryż").map { if (it.text == "asło") it.copy(cutOff = true) else it }
+        assertEquals(listOf("ser", "mleko", "_", "chleb", "ryż"), review(cut))
+    }
+
+    @Test
+    fun polishLettersAndTwoDigitQuantitiesAreRowsLikeAnyOther() {
+        assertEquals(listOf("żółty ser", "śmietana", "_", "łosoś", "mąka"), review(list("żółty ser", "śmietana 12x", null, "łosoś x10", "mąka")))
+    }
+
+    @Test
+    fun twoNamesSideBySideAreOneRow() {
+        val lines = list("ser", "mleko", null, "chleb", "masło") + ScanLine("ryż", box = LineBox(600, 25, 800, 85))
+        assertEquals(1, findUnreadSpots(lines.sortedBy { it.box!!.middle }).size)
     }
 }

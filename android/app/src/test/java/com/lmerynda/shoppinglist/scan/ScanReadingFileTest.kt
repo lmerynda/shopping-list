@@ -1,5 +1,10 @@
 package com.lmerynda.shoppinglist.scan
 
+import com.lmerynda.shoppinglist.domain.LineBox
+import com.lmerynda.shoppinglist.domain.ScanCandidate
+import com.lmerynda.shoppinglist.domain.ScanCheck
+import com.lmerynda.shoppinglist.domain.ScanRow
+import com.lmerynda.shoppinglist.domain.ScannedItem
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -47,5 +52,20 @@ class ScanReadingFileTest {
         val dir = File(tmp.root, "absent/scans")
         saveScanReading(dir, null, "{}", now = 0)
         assertEquals(listOf("scan-0.json"), names(dir))
+    }
+
+    @Test
+    fun theReviewsRowsAreRecordedInOrder() {
+        val box = LineBox(0, 0, 10, 10)
+        val rows = listOf(
+            ScanRow.Read(ScanCandidate(ScannedItem("Mąka", 12, box), ScanCheck.Snapped("MAKA")), box),
+            ScanRow.Unread(box),
+        )
+        val json = rowsJson(rows)
+        assertEquals(2, json.length())
+        assertEquals("Mąka", json.getJSONObject(0).getString("name"))
+        assertEquals(12, json.getJSONObject(0).getInt("quantity"))
+        assertEquals(true, json.getJSONObject(1).getBoolean("unread"))
+        assertEquals(0, rowsJson(emptyList()).length())
     }
 }
