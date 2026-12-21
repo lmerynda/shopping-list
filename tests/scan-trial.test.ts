@@ -65,5 +65,5 @@ test("the report prints each line and the total", () => {
   const text = report([{ list: "01", score: scoreList(board.slice(3, 5), [item("JAJKA"), spot]) }]);
   expect(text).toMatch(/jajka 2x +wrong: JAJKA +no spot/);
   expect(text).toMatch(/masło +lost +spot/);
-  expect(text).toContain("Total: 1 lists, 2 lines, missed 2, spots show 1 (50%), false spots 0, invented items 0");
+  expect(text).toContain("Total: 1 list, 2 lines, missed 2, spots show 1 (50%), false spots 0, invented items 0");
 });

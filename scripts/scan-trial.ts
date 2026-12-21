@@ -124,7 +124,7 @@ export function report(lists: Array<{ list: string; score: Score }>): string {
   const missed = sum((score) => score.missed);
   const shown = sum((score) => score.shown);
   const share = missed ? ` (${Math.round((100 * shown) / missed)}%)` : "";
-  out.push(`\nTotal: ${lists.length} lists, ${sum((score) => score.lines.length)} lines, missed ${missed}, spots show ${shown}${share}, false spots ${sum((score) => score.falseSpots)}, invented items ${sum((score) => score.invented)}`);
+  out.push(`\nTotal: ${lists.length} ${lists.length === 1 ? "list" : "lists"}, ${sum((score) => score.lines.length)} lines, missed ${missed}, spots show ${shown}${share}, false spots ${sum((score) => score.falseSpots)}, invented items ${sum((score) => score.invented)}`);
   out.push(verdict(lists.length, missed, shown));
   return out.join("\n");
 }
