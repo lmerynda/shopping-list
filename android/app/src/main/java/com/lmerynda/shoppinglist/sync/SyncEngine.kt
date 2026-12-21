@@ -35,6 +35,8 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import java.io.IOException
 import com.lmerynda.shoppinglist.domain.ScannedItem
+import com.lmerynda.shoppinglist.scan.scanHistoryDir
+import com.lmerynda.shoppinglist.scan.scanPhotoDir
 import java.util.concurrent.TimeUnit
 
 /**
@@ -377,6 +379,8 @@ class SyncEngine(
         dao.deleteAllLists()
         dao.deleteAllItemHistory()
         dao.deleteKvExcept(Kv.THEME)
+        scanPhotoDir(context).deleteRecursively()
+        scanHistoryDir(context).deleteRecursively()
     }
 
     private fun startLiveIfForeground() {

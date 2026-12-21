@@ -1,15 +1,16 @@
-// The scan trial, step one: do the unread spots show the lines the phone missed? Free, and nothing leaves this PC.
-// Each list is three files in a folder outside the repo, all under one name:
-//   07.txt   what the list says, typed by its writer before seeing a reading: a line per item, "jajka 2x" for two
-//   07.jpg   the photo
-//   07.json  what the phone read and the rows its review opened with
+// What the phone gets wrong when it reads a written list, from the scans it keeps (the last 100 added to a list, each
+// with its photo, the reading and the review as the shopper left it: `saveScanHistory` in ScanHistory.kt). Free, and
+// nothing leaves this PC.
 //
-//   npx tsx scripts/scan-trial.ts collect <folder> 07 [--dev]   copies photo and reading of the phone's last scan (adb)
-//   npx tsx scripts/scan-trial.ts score <folder>                prints the table and what it leads to
+//   npx tsx scripts/scan-trial.ts collect <folder> [--dev]   copies the scans <folder> doesn't have yet (adb)
+//   npx tsx scripts/scan-trial.ts score <folder>             every line, the totals, and the corrections by frequency
 //
-// The app keeps only the last scan, so collect after every one. A photo picked from the phone's gallery stays there:
-// collect then copies the reading and says so. Step two, Claude's paid reads, isn't built: it is only needed when the
-// spots show under 90% of the missed lines on 20 lists.
+// What a list says is taken from the shopper's corrections, so a missed line they didn't notice isn't counted. For a
+// stricter score, put what the list says beside a scan as scan-….txt, a line per item ("jajka 2x"), typed before
+// looking at the reading: it then counts instead. The .json is also a fixture for ScanReadingsTest as it is.
+//
+// The totals decide on Claude's paid reads (step two of the trial, not built): only when the unread spots show under
+// 90% of the missed lines on 20 lists.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -17,11 +18,22 @@ import { fileURLToPath } from "node:url";
 import { foldForMatch, spellItemName } from "../src/lib/itemSpelling";
 
 export type WrittenLine = { name: string; quantity: number };
-/** A row of the phone's review, as the app records it (`rowsJson` in ScanReadingFile.kt). */
-export type PhoneRow = WrittenLine | { unread: true };
+/** A row the review opened with, as the app records it (`rowsJson` in ScanReadingFile.kt); "read" is the raw word. */
+export type PhoneRow = (WrittenLine & { read?: string }) | { unread: true };
+/** An entry of the review as it was added (`reviewJson` in ScanScreen.kt); "row" is the phone's row it came from. */
+export type ReviewEntry = (WrittenLine & { row?: number }) | { row: number; unfilled: true };
 export type Outcome = "right" | "wrong" | "lost";
-export type ScoredLine = WrittenLine & { outcome: Outcome; spotShown: boolean; phone: WrittenLine | null };
-export type Score = { lines: ScoredLine[]; missed: number; shown: number; falseSpots: number; invented: number };
+export type ScoredLine = WrittenLine & { outcome: Outcome; spotShown: boolean; phone: (WrittenLine & { read?: string }) | null };
+export type Score = {
+  lines: ScoredLine[];
+  missed: number;
+  shown: number;
+  falseSpots: number;
+  /** Items the phone read that aren't on the list, or that the shopper removed. */
+  invented: number;
+  /** Spots left as they were: a missed line or an empty place, nobody said. */
+  unanswered: number;
+};
 
 const LISTS_WANTED = 20;
 const ENOUGH_MISSED = 10;
@@ -97,6 +109,7 @@ export function scoreList(written: WrittenLine[], rows: PhoneRow[]): Score {
     shown: lines.filter((line) => line.spotShown).length,
     falseSpots: spots - spotsUsed.size,
     invented,
+    unanswered: 0,
   };
 }
 
@@ -106,6 +119,51 @@ export function verdict(lists: number, missed: number, shown: number): string {
   if (missed < ENOUGH_MISSED) return `The phone missed fewer than ${ENOUGH_MISSED} lines in all: Claude stays switched off.`;
   if (shown >= ENOUGH_SHOWN * missed) return "The spots show 90% of the missed lines or more: Claude stays switched off.";
   return "The spots show under 90% of the missed lines: step two, Claude's paid reads, is worth its cost.";
+}
+
+/**
+ * The same from the shopper's corrections: an item says which row it came from, so nothing has to be laid along. One
+ * from an unread spot was lost and shown, one from no row lost without a sign, and a row nothing came from was removed.
+ */
+export function scoreReview(rows: PhoneRow[], review: ReviewEntry[]): Score {
+  const lines: ScoredLine[] = [];
+  let unanswered = 0;
+  for (const entry of review) {
+    if ("unfilled" in entry) {
+      unanswered++;
+      continue;
+    }
+    const { name, quantity } = entry;
+    const row = entry.row === undefined ? null : rows[entry.row];
+    if (!row || "unread" in row) {
+      lines.push({ name, quantity, outcome: "lost", spotShown: row !== null, phone: null });
+    } else {
+      const right = fold(row.name) === fold(name) && row.quantity === quantity;
+      lines.push({ name, quantity, outcome: right ? "right" : "wrong", spotShown: false, phone: row });
+    }
+  }
+  const kept = new Set(review.map((entry) => entry.row));
+  const removed = rows.filter((_, index) => !kept.has(index));
+  return {
+    lines,
+    missed: lines.filter((line) => line.outcome !== "right").length,
+    shown: lines.filter((line) => line.spotShown).length,
+    falseSpots: removed.filter((row) => "unread" in row).length,
+    invented: removed.filter((row) => !("unread" in row)).length,
+    unanswered,
+  };
+}
+
+/** What to improve, most frequent first: each misreading as "what the phone saw → what it says", each lost item. */
+export function corrections(scores: Score[]): string[] {
+  const counts = new Map<string, number>();
+  for (const line of scores.flatMap((score) => score.lines)) {
+    if (line.outcome === "right") continue;
+    const said = show({ name: line.name.toLowerCase(), quantity: line.quantity });
+    const what = line.phone ? `${show({ name: line.phone.read ?? line.phone.name, quantity: line.phone.quantity })} → ${said}` : `nothing → ${said}`;
+    counts.set(what, (counts.get(what) ?? 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1]).map(([what, count]) => `${String(count).padStart(3)}  ${what}`);
 }
 
 const show = ({ name, quantity }: WrittenLine) => (quantity > 1 ? `${name} ${quantity}x` : name);
@@ -118,14 +176,16 @@ export function report(lists: Array<{ list: string; score: Score }>): string {
       const phone = line.outcome === "wrong" ? `wrong: ${show(line.phone!)}` : line.outcome;
       out.push(`  ${show(line).padEnd(24)} ${phone.padEnd(28)} ${line.outcome === "right" ? "" : line.spotShown ? "spot" : "no spot"}`.trimEnd());
     }
-    out.push(`  missed ${score.missed} of ${score.lines.length}, spots show ${score.shown}, false spots ${score.falseSpots}, invented items ${score.invented}`);
+    out.push(`  missed ${score.missed} of ${score.lines.length}, spots show ${score.shown}, false spots ${score.falseSpots}, not on the list ${score.invented}, spots unanswered ${score.unanswered}`);
   }
   const sum = (pick: (score: Score) => number) => lists.reduce((total, { score }) => total + pick(score), 0);
   const missed = sum((score) => score.missed);
   const shown = sum((score) => score.shown);
   const share = missed ? ` (${Math.round((100 * shown) / missed)}%)` : "";
-  out.push(`\nTotal: ${lists.length} ${lists.length === 1 ? "list" : "lists"}, ${sum((score) => score.lines.length)} lines, missed ${missed}, spots show ${shown}${share}, false spots ${sum((score) => score.falseSpots)}, invented items ${sum((score) => score.invented)}`);
+  out.push(`\nTotal: ${lists.length} ${lists.length === 1 ? "list" : "lists"}, ${sum((score) => score.lines.length)} lines, missed ${missed}, spots show ${shown}${share}, false spots ${sum((score) => score.falseSpots)}, not on the list ${sum((score) => score.invented)}, spots unanswered ${sum((score) => score.unanswered)}`);
   out.push(verdict(lists.length, missed, shown));
+  const wrong = corrections(lists.map(({ score }) => score));
+  if (wrong.length > 0) out.push("\nWhat the phone got wrong:", ...wrong);
   return out.join("\n");
 }
 
@@ -133,47 +193,52 @@ function scoreFolder(folder: string): string {
   const names = readdirSync(folder).filter((file) => file.endsWith(".json")).map((file) => file.slice(0, -5))
     .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
   if (names.length === 0) throw new Error(`No readings in ${folder}: collect some first`);
-  return report(names.map((list) => {
+  const lists = names.map((list) => {
+    const { rows, review } = JSON.parse(readFileSync(path.join(folder, `${list}.json`), "utf8")) as { rows?: PhoneRow[]; review?: ReviewEntry[] };
+    if (!rows) throw new Error(`${list}.json has no rows: it isn't a scan the app kept`);
     const text = path.join(folder, `${list}.txt`);
-    if (!existsSync(text)) throw new Error(`${list}.json has no ${list}.txt saying what the list says`);
-    const written = parseWritten(readFileSync(text, "utf8"));
-    if (written.length === 0) throw new Error(`${list}.txt is empty`);
-    const { rows } = JSON.parse(readFileSync(path.join(folder, `${list}.json`), "utf8")) as { rows?: PhoneRow[] };
-    if (!rows) throw new Error(`${list}.json has no rows: it was read by an app from before the unread spots`);
-    return { list, score: scoreList(written, rows) };
-  }));
+    if (existsSync(text)) {
+      const written = parseWritten(readFileSync(text, "utf8"));
+      if (written.length === 0) throw new Error(`${list}.txt is empty`);
+      return { list, typed: true, score: scoreList(written, rows) };
+    }
+    if (!review) throw new Error(`${list}.json has no review and there is no ${list}.txt saying what the list says`);
+    return { list, typed: false, score: scoreReview(rows, review) };
+  });
+  const corrected = lists.filter(({ typed }) => !typed).length;
+  const note = corrected ? `\n\n${corrected} of ${lists.length} judged by the shopper's corrections: a missed line they didn't notice isn't counted.` : "";
+  return report(lists) + note;
 }
 
-function collect(folder: string, list: string, app: string): string {
-  const file = (extension: string) => path.join(folder, `${list}.${extension}`);
-  if (!existsSync(file("txt"))) throw new Error(`First type what the list says into ${file("txt")}, a line per item, before looking at the reading`);
-  if (existsSync(file("json"))) throw new Error(`${file("json")} is there already: pick another name`);
+function collect(folder: string, app: string): string {
   const adb = process.env.ADB ?? "adb";
-  const scans = `/sdcard/Android/data/${app}/files/scans`;
-  const files = execFileSync(adb, ["shell", `ls ${scans}`], { encoding: "utf8" }).split(/\s+/).filter(Boolean);
-  const reading = files.find((name) => name.endsWith(".json"));
-  if (!reading) throw new Error(`${app} has no reading: scan the list first`);
-  const pull = (name: string) => execFileSync(adb, ["exec-out", `cat ${scans}/${name}`], { maxBuffer: 64 * 1024 * 1024 });
-  const json = pull(reading);
-  const twin = readdirSync(folder).find((name) => name.endsWith(".json") && readFileSync(path.join(folder, name)).equals(json));
-  if (twin) throw new Error(`The phone's last scan is ${twin} already: scan this list first`);
-  const photo = files.find((name) => name === reading.replace(/\.json$/, ".jpg"));
-  if (photo) writeFileSync(file("jpg"), pull(photo));
-  writeFileSync(file("json"), json);
-  return photo ? `Copied ${file("jpg")} and ${file("json")}`
-    : `Copied ${file("json")}. The photo was picked from the phone's gallery and stays there: save it as ${file("jpg")} too.`;
+  const history = `/sdcard/Android/data/${app}/files/scan-history`;
+  const files = execFileSync(adb, ["shell", `ls ${history} 2>/dev/null || true`], { encoding: "utf8" }).split(/\s+/).filter(Boolean);
+  const scans = files.filter((name) => /^scan-\d+\.json$/.test(name));
+  if (scans.length === 0) throw new Error(`${app} has kept no scans yet: scan a list and add its items first`);
+  const fresh = scans.filter((name) => !existsSync(path.join(folder, name)));
+  const pull = (name: string) => execFileSync(adb, ["exec-out", `cat ${history}/${name}`], { maxBuffer: 64 * 1024 * 1024 });
+  for (const reading of fresh) {
+    const photo = reading.replace(/\.json$/, ".jpg");
+    // The reading last: what is there is complete, and a run cut short is picked up by the next.
+    const json = pull(reading);
+    JSON.parse(json.toString("utf8"));
+    writeFileSync(path.join(folder, photo), pull(photo));
+    writeFileSync(path.join(folder, reading), json);
+  }
+  return `${fresh.length} new, ${scans.length - fresh.length} already in ${folder}`;
 }
 
 function main(args: string[]): string {
-  const [command, folder, list] = args.filter((arg) => !arg.startsWith("--"));
-  if (!folder || !(command === "score" || (command === "collect" && list))) {
-    throw new Error("Usage: npx tsx scripts/scan-trial.ts collect <folder> <name> [--dev] | score <folder>");
+  const [command, folder] = args.filter((arg) => !arg.startsWith("--"));
+  if (!folder || !(command === "score" || command === "collect")) {
+    throw new Error("Usage: npx tsx scripts/scan-trial.ts collect <folder> [--dev] | score <folder>");
   }
   const inRepo = path.relative(fileURLToPath(new URL("..", import.meta.url)), path.resolve(folder));
   if (!inRepo.startsWith("..") && !path.isAbsolute(inRepo)) throw new Error("Keep the lists outside the repo: they are people's own photos");
   if (command === "score") return scoreFolder(folder);
   mkdirSync(folder, { recursive: true });
-  return collect(folder, list, args.includes("--dev") ? "com.lmerynda.shoppinglist.dev" : "com.lmerynda.shoppinglist");
+  return collect(folder, args.includes("--dev") ? "com.lmerynda.shoppinglist.dev" : "com.lmerynda.shoppinglist");
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

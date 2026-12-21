@@ -48,6 +48,12 @@ private const val UPLOAD_SIDE = 1568
 fun scanPhotoDir(context: Context): File = checkNotNull(context.getExternalFilesDir("scans")) { "shared storage is not mounted" }
 
 /**
+ * Where the scans whose items were added are kept with their corrections ([saveScanHistory]). They stay on the phone,
+ * get pulled over adb like [scanPhotoDir], and go when the shopper signs out.
+ */
+fun scanHistoryDir(context: Context): File = checkNotNull(context.getExternalFilesDir("scan-history")) { "shared storage is not mounted" }
+
+/**
  * Loads the photo at [uri] upright (ImageDecoder applies the EXIF rotation), scaled down to [WORKING_SIDE] at most.
  * Throws IOException when it can't be read.
  */
@@ -153,8 +159,7 @@ private fun readingJson(photo: Bitmap, text: Text): JSONObject {
  * Logs a reading, one JSON line per photo (tag ScanReading), in every build, and saves the same JSON in
  * [scanPhotoDir] ([saveScanReading]), beside the camera photo when [photoUri] is one: what ML Kit read and the [rows]
  * the review opened with. A list misread in the field, even by the official release app, becomes a test fixture from
- * one `adb pull` of that folder, and scripts/scan-trial.ts scores the rows; the log line alone rolls out of a phone's
- * log buffer within minutes.
+ * one `adb pull` of that folder; the log line alone rolls out of a phone's log buffer within minutes.
  */
 suspend fun recordReading(context: Context, photoUri: Uri, reading: PhotoReading, rows: List<ScanRow>) {
     val json = reading.json.put("rows", rowsJson(rows)).toString()
@@ -167,6 +172,20 @@ suspend fun recordReading(context: Context, photoUri: Uri, reading: PhotoReading
             // The reading is a field-debugging aid: full or unmounted storage must not fail the scan.
             Log.w("ScanReading", "reading not saved", error)
         }
+    }
+}
+
+/** Keeps the scan the shopper just added, with its [review] ([saveScanHistory]); a failure must not stop the adding. */
+suspend fun keepScan(context: Context, photo: Bitmap, reading: PhotoReading, review: JSONArray) = withContext(Dispatchers.IO) {
+    try {
+        // At the size it was read, so that the recorded places fit it.
+        val jpeg = ByteArrayOutputStream().use { out ->
+            photo.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            out.toByteArray()
+        }
+        saveScanHistory(scanHistoryDir(context), jpeg, reading.json.put("review", review).toString(), System.currentTimeMillis())
+    } catch (error: Exception) {
+        Log.w("ScanReading", "scan not kept", error)
     }
 }
 

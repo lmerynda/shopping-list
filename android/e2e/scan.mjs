@@ -211,5 +211,22 @@ if (import.meta.main) {
   await waitFor('back on the list', ns => !!control('add_item_field', ns), 15000);
   await waitFor('eight to buy', ns => /^8 to buy/.test(control('subtitle', ns)?.text ?? ''));
   shot('scan-06-list-with-the-filled-spot');
+
+  step('the three scans are kept with their corrections, until sign-out');
+  const history = `/sdcard/Android/data/${pkg}/files/scan-history`;
+  const kept = () => adb('shell', `ls ${history} 2>/dev/null || true`).split(/\s+/).filter(Boolean);
+  assert.equal(kept().filter(name => name.endsWith('.json')).length, 3);
+  assert.equal(kept().filter(name => name.endsWith('.jpg')).length, 3);
+  const {review} = JSON.parse(adb('exec-out', 'cat', `${history}/${kept().filter(name => name.endsWith('.json')).at(-1)}`));
+  assert.deepEqual(review.map(({row}) => row), [0, 1, 2, 3, 5, 6, 7, 8], 'the removed spot, row 4, is gone');
+  assert.deepEqual(review[5], {row: 6, name: 'Cytryny', quantity: 1}, 'the lost line, as typed');
+  await home();
+  tap('settings');
+  await waitForControl('sign_out');
+  tap('sign_out');
+  await waitForControl('confirm_sign_out');
+  tap('confirm_sign_out');
+  await waitFor('signed out', ns => !control('confirm_sign_out', ns) && !control('sign_out', ns), 15000);
+  assert.deepEqual(kept(), [], 'signing out deletes them');
   console.log('scan e2e passed');
 }
