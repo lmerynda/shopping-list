@@ -1,12 +1,12 @@
 // Draws tests/fixtures/marker-board.jpg: a phone photo of a whiteboard list in black marker, like the ones shoppers
 // scan. Uneven capitals, a heading ("ZAKUPY PL"), a quantity written far to the right of its item ("2x"), a note
 // ("(!)"), an item the dictionary lacks ("BATERIE AA"), glare, the board's frame at the edge, a slight tilt, blur and
-// noise. Deterministic (seeded).
+// noise. Deterministic (seeded). Also tests/fixtures/gap-board.jpg: the same board with nothing where MASŁO and POMIDORY
+// stood. ML Kit then reads no line for CYTRYNY, now standing alone, either: one gap is a line really lost, one is only space.
 //   node tests/fixtures/gen-marker-board.mjs   (draws with the installed Microsoft Edge and its Ink Free font, Windows)
 import { chromium } from "playwright";
 import { fileURLToPath } from "node:url";
 
-const out = fileURLToPath(new URL("./marker-board.jpg", import.meta.url));
 let seed = 20261213;
 const random = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
 const jitter = (spread) => (random() * 2 - 1) * spread;
@@ -27,7 +27,7 @@ const lines = [
   ["BATERIE AA", 115, 1090, 64], // not in the grocery dictionary: kept as read, marked unsure
 ];
 
-const letters = lines.map(([text, x, y, size]) => {
+const drawn = lines.map(([text, x, y, size]) => {
   let left = x;
   const drift = jitter(4); // the line wanders up or down as it goes
   return [...text].map((char, index) => {
@@ -37,9 +37,9 @@ const letters = lines.map(([text, x, y, size]) => {
     left += (char === " " ? 0.45 : /[a-ząęłóśźżćń]/.test(char) ? 0.5 : 0.62) * s + jitter(3);
     return span;
   }).join("");
-}).join("");
+});
 
-const html = `<!doctype html><html><body style="margin:0;width:900px;height:1200px;overflow:hidden;background:#8a8f94">
+const board = (letters) => `<!doctype html><html><body style="margin:0;width:900px;height:1200px;overflow:hidden;background:#8a8f94">
 <div style="position:absolute;left:-30px;top:-40px;width:1000px;height:1300px;transform:rotate(-2.2deg);
   background:linear-gradient(100deg,#d9dcdf 0%,#eef0f1 35%,#e3e6e8 70%,#d4d8db 100%)">
   <div style="position:absolute;left:0;top:0;width:58px;height:100%;background:linear-gradient(90deg,#7d8389,#c9cdd1 55%,#9aa0a6)"></div>
@@ -56,7 +56,10 @@ const html = `<!doctype html><html><body style="margin:0;width:900px;height:1200
 
 const browser = await chromium.launch({ channel: "msedge" });
 const page = await browser.newPage({ viewport: { width: 900, height: 1200 } });
-await page.setContent(html);
-await page.screenshot({ path: out, type: "jpeg", quality: 82 });
+for (const [file, blank] of [["marker-board.jpg", []], ["gap-board.jpg", ["MASŁO", "POMIDORY"]]]) {
+  await page.setContent(board(drawn.filter((_, index) => !blank.includes(lines[index][0])).join("")));
+  const out = fileURLToPath(new URL(file, import.meta.url));
+  await page.screenshot({ path: out, type: "jpeg", quality: 82 });
+  console.log(`wrote ${out}`);
+}
 await browser.close();
-console.log(`wrote ${out}`);
