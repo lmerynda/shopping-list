@@ -68,6 +68,8 @@ import com.lmerynda.shoppinglist.domain.listName
 import com.lmerynda.shoppinglist.domain.scanOwnItems
 import com.lmerynda.shoppinglist.domain.scanRows
 import com.lmerynda.shoppinglist.domain.validItemName
+import com.lmerynda.shoppinglist.scan.PhotoReading
+import com.lmerynda.shoppinglist.scan.keepScan
 import com.lmerynda.shoppinglist.scan.loadPhoto
 import com.lmerynda.shoppinglist.scan.TextReaderUnavailable
 import com.lmerynda.shoppinglist.scan.readPhoto
@@ -83,11 +85,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * A candidate on the review screen; [key] keeps a row's identity while its name is edited. [check]: whether the name
  * was a known word, corrected to one, or is unsure; editing the name counts as checking it. [strip]: its piece of the
- * photo, when there is one. [unread]: a spot where the phone read nothing, for the shopper to type into.
+ * photo, when there is one. [unread]: a spot where the phone read nothing, for the shopper to type into. [row]: which
+ * of the rows the phone's reading opened with this is; null for a line the shopper added.
  */
 data class ReviewItem(
     val key: Long,
@@ -96,6 +101,7 @@ data class ReviewItem(
     val check: ScanCheck,
     val strip: LineBox? = null,
     val unread: Boolean = false,
+    val row: Int? = null,
 ) {
     val valid: Boolean get() = validItemName(ScannedItem(name.trim(), quantity).listName()) != null
 
@@ -145,6 +151,19 @@ data class ScanState(
             return "${plural(addable, "item", "items")}$spots. Is that all?"
         }
 
+    /**
+     * The review as it is added, kept beside the recorded rows so that the two tell what the phone got wrong: each
+     * item with the [ReviewItem.row] it came from (none: the phone missed it), and the spots left "unfilled". A row
+     * that isn't here was removed.
+     */
+    fun reviewJson(): JSONArray = JSONArray(
+        items.filter { it.valid || it.open }.map { item ->
+            val json = JSONObject()
+            item.row?.let { json.put("row", it) }
+            if (item.open) json.put("unfilled", true) else json.put("name", item.name.trim()).put("quantity", item.quantity)
+        },
+    )
+
     /** The better-scan card shows until Claude's items replace the phone's. */
     val offersBetterScan: Boolean get() = betterScanEnabled && better != BetterScan.Done
 }
@@ -160,6 +179,7 @@ class ScanViewModel(
     private val _state = MutableStateFlow(ScanState())
     val state: StateFlow<ScanState> = _state
     private var nextKey = 0L
+    private var reading: PhotoReading? = null
 
     init {
         if (_state.value.betterScanEnabled) viewModelScope.launch {
@@ -185,7 +205,7 @@ class ScanViewModel(
             _state.update { it.copy(photo = photo) }
             try {
                 val vocabulary = ScanVocabulary(scanOwnItems(repository.dictionary.first(), repository.history.first()))
-                val reading = readPhoto(app, photo)
+                val reading = readPhoto(app, photo).also { reading = it }
                 val rows = scanRows(reading.lines, vocabulary, photo.width, photo.height)
                 recordReading(app, Uri.parse(photoUri), reading, rows)
                 show(rows, ScanSource.PHONE)
@@ -198,10 +218,13 @@ class ScanViewModel(
     }
 
     private fun show(rows: List<ScanRow>, source: ScanSource) {
-        val items = rows.map { row ->
+        val items = rows.mapIndexed { index, row ->
+            // Only the phone's rows are recorded.
+            val recorded = index.takeIf { source == ScanSource.PHONE }
             when (row) {
-                is ScanRow.Read -> ReviewItem(nextKey++, row.candidate.item.name, row.candidate.item.quantity, row.candidate.check, row.strip)
-                is ScanRow.Unread -> ReviewItem(nextKey++, "", 1, ScanCheck.Known, row.strip, unread = true)
+                is ScanRow.Read ->
+                    ReviewItem(nextKey++, row.candidate.item.name, row.candidate.item.quantity, row.candidate.check, row.strip, row = recorded)
+                is ScanRow.Unread -> ReviewItem(nextKey++, "", 1, ScanCheck.Known, row.strip, unread = true, row = recorded)
             }
         }
         _state.update { it.copy(phase = ScanPhase.Ready, source = source, items = items) }
@@ -251,11 +274,15 @@ class ScanViewModel(
 
     /** Adds every valid row, top to bottom, as the composer would (a name already on the list isn't added twice). */
     fun addAll() {
-        val items = _state.value.items.filter { it.valid }
-        if (items.isEmpty() || _state.value.phase != ScanPhase.Ready) return
+        val added = _state.value
+        val items = added.items.filter { it.valid }
+        if (items.isEmpty() || added.phase != ScanPhase.Ready) return
         _state.update { it.copy(phase = ScanPhase.Adding) }
         viewModelScope.launch {
             for (item in items) repository.addItem(listId, ScannedItem(item.name.trim(), item.quantity).listName())
+            val photo = added.photo
+            val read = reading
+            if (photo != null && read != null) keepScan(app, photo, read, added.reviewJson())
             _state.update { it.copy(phase = ScanPhase.Added) }
         }
     }

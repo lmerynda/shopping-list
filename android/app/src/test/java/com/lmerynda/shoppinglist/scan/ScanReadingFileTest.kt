@@ -65,6 +65,9 @@ class ScanReadingFileTest {
         assertEquals(2, json.length())
         assertEquals("Mąka", json.getJSONObject(0).getString("name"))
         assertEquals(12, json.getJSONObject(0).getInt("quantity"))
+        assertEquals("MAKA", json.getJSONObject(0).getString("read"))
+        val known = rowsJson(listOf(ScanRow.Read(ScanCandidate(ScannedItem("OLEJ", 1), ScanCheck.Known), null)))
+        assertEquals(false, known.getJSONObject(0).has("read"))
         assertEquals(true, json.getJSONObject(1).getBoolean("unread"))
         assertEquals(0, rowsJson(emptyList()).length())
     }
