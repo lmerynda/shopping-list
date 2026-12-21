@@ -1,7 +1,8 @@
 // Scan a list from a photo: a marker-on-whiteboard photo (tests/fixtures/marker-board.jpg: heading, "2x" far to the
 // right of its item, uneven capitals) is picked through the system photo picker, read on the device by ML Kit, checked
 // against the grocery dictionary, reviewed and added; then, signed in, the neater tests/fixtures/whiteboard-list.jpg,
-// checked against the items now in the shopper's own dictionary. Better scan (Claude on the server) is off in the app
+// checked against the items now in the shopper's own dictionary, and tests/fixtures/gap-board.jpg, where ML Kit
+// loses CYTRYNY and a space is left on purpose: a spot for each, the first typed into, the second removed. Better scan (Claude on the server) is off in the app
 // (BuildConfig.BETTER_SCAN), so the review screen offers it neither signed out nor signed in. Build first, start the
 // local stack, then:
 //   ANDROID_ADB_SERVER_PORT=5039 ANDROID_SERIAL=emulator-5580 node android/e2e/scan.mjs
@@ -15,7 +16,7 @@ const expected = [
   ['rodzynki', 1], ['MĄKA', 1], ['OLEJ', 1], ['JAJKA', 2], ['MASŁO', 1], ['CUKIER', 1], ['CYTRYNY', 1], ['POMIDORY', 1], ['CEBULA', 1],
 ];
 
-/** The review screen's rows as [name, quantity], scrolling down until the "Add a line" row shows. */
+/** The review screen's rows as [name, quantity], an unread spot as ['', null], scrolling down until the "Add a line" row shows. */
 export async function reviewRows(onPage = () => {}) {
   const rows = new Map();
   for (let page = 0; page < 6; page++) {
@@ -23,7 +24,7 @@ export async function reviewRows(onPage = () => {}) {
     onPage(ns);
     for (const node of ns.filter(n => /:id\/scan_name_\d+$|^scan_name_\d+$/.test(n.id))) {
       const index = node.id.match(/(\d+)$/)[1];
-      rows.set(Number(index), [node.text, Number(control(`scan_qty_${index}`, ns)?.text ?? NaN)]);
+      rows.set(Number(index), [node.text, control(`scan_qty_${index}`, ns) ? Number(control(`scan_qty_${index}`, ns).text) : null]);
     }
     if (control('scan_add_line', ns)) break;
     adb('shell', 'input', 'swipe', '540', '1700', '540', '900', '300');
@@ -68,6 +69,26 @@ export async function scanNewestPhoto() {
   assert.equal(control('scan_failed'), undefined, 'the photo was read');
 }
 
+/** Back to the top of the review, where the question is. */
+async function scrollToQuestion() {
+  for (let i = 0; i < 6 && !control('scan_question'); i++) {
+    adb('shell', 'input', 'swipe', '540', '900', '540', '1700', '300');
+    await sleep(500);
+  }
+  return control('scan_question').text;
+}
+
+/** From home, a new list, opened. With other lists there, it isn't opened by itself. */
+async function newList(name) {
+  tap('new_list');
+  await waitForControl('list_name');
+  await typeText('list_name', name);
+  tap('create_list');
+  await waitForControl(`list_row_${name}`);
+  tap(`list_row_${name}`);
+  await waitForControl('scan', 10000);
+}
+
 async function home() {
   for (let i = 0; i < 6; i++) {
     const ns = nodes();
@@ -99,6 +120,8 @@ if (import.meta.main) {
   await scanNewestPhoto();
   await waitFor('the subtitle', ns => control('subtitle', ns)?.text === 'Read on this phone');
   assert.equal(control('scan_better_card'), undefined, 'no better scan offered, signed out');
+  assert.equal(control('scan_question')?.text, '10 items. Is that all?', 'every line read: no spots');
+  assert.ok(control('scan_strip_0') && control('scan_strip_1'), 'each row beside its piece of the photo');
   shot('scan-01-review-phone');
   const {rows, snapped, unsure} = await reviewChecks();
   console.log('  ' + JSON.stringify(rows));
@@ -112,8 +135,7 @@ if (import.meta.main) {
   shot('scan-01b-review-unsure'); // scrolled to the end by reviewChecks
 
   step('one more JAJKA and back, then add them all');
-  adb('shell', 'input', 'swipe', '540', '900', '540', '1700', '300');
-  await sleep(600);
+  await scrollToQuestion();
   const eggs = rows.findIndex(([n]) => n === 'JAJKA');
   tap(`scan_more_${eggs}`);
   await waitFor('JAJKA at 3', ns => control(`scan_qty_${eggs}`, ns)?.text === '3');
@@ -142,14 +164,7 @@ if (import.meta.main) {
   adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER');
   await waitFor('signed in', ns => ['Groceries', 'Zakupy'].includes(control('title', ns)?.text), 15000);
   await home();
-  tap('new_list');
-  await waitForControl('list_name');
-  await typeText('list_name', 'Druga');
-  tap('create_list');
-  // With other lists there, a new list isn't opened by itself.
-  await waitForControl('list_row_Druga');
-  tap('list_row_Druga');
-  await waitForControl('scan', 10000);
+  await newList('Druga');
   putInGallery('whiteboard-list.jpg');
   await scanNewestPhoto();
   await waitFor('the subtitle', ns => control('subtitle', ns)?.text === 'Read on this phone');
@@ -159,11 +174,7 @@ if (import.meta.main) {
   console.log('  ' + JSON.stringify(second.rows));
   assert.deepEqual(second.rows, expected, 'the neater board, as the same nine items');
   assert.deepEqual(second.unsure, [], 'nothing left unsure');
-  for (let i = 0; i < 3; i++) {
-    adb('shell', 'input', 'swipe', '540', '900', '540', '1700', '300'); // back to the top, where the card sat
-    await sleep(400);
-  }
-  await waitForControl('scan_photo');
+  assert.equal(await scrollToQuestion(), '9 items. Is that all?');
   assert.equal(control('scan_better_card'), undefined, 'no better scan offered, signed in');
   assert.equal(control('scan_better'), undefined, 'no better scan button, signed in');
   assert.ok(!/Claude|Better scan/i.test(screenText()), 'no mention of Claude or better scan');
@@ -172,5 +183,33 @@ if (import.meta.main) {
   await waitFor('back on the list', ns => !!control('add_item_field', ns), 15000);
   await waitFor('nine to buy', ns => /^9 to buy/.test(control('subtitle', ns)?.text ?? ''));
   shot('scan-04-list-signed-in');
+
+  step('a board with a lost line and an empty place: a spot for each, one typed into, one removed');
+  await home();
+  await newList('Trzecia');
+  putInGallery('gap-board.jpg');
+  await scanNewestPhoto();
+  const read = [['rodzynki', 1], ['MĄKA', 1], ['OLEJ', 1], ['JAJKA', 2], ['', null], ['CUKIER', 1], ['', null], ['CEBULA', 1], ['BATERIE AA', 1]];
+  const third = await reviewRows();
+  console.log('  ' + JSON.stringify(third));
+  assert.deepEqual(third, read, 'a spot for the empty place and one for CYTRYNY');
+  assert.equal(await scrollToQuestion(), '7 items, 2 spots not read. Is that all?');
+  shot('scan-05-spots');
+  for (let i = 0; i < 4 && !control('scan_spot_6'); i++) {
+    adb('shell', 'input', 'swipe', '540', '1500', '540', '1000', '400');
+    await sleep(500);
+  }
+  await typeText('scan_name_6', 'Cytryny');
+  adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); // the keyboard
+  await sleep(500);
+  assert.equal(await scrollToQuestion(), '8 items, 1 spot not read. Is that all?');
+  tap('scan_remove_4');
+  await waitFor('no spot left', ns => control('scan_name_4', ns)?.text === 'CUKIER');
+  assert.equal(await scrollToQuestion(), '8 items. Is that all?');
+  assert.ok(screenText().includes('Add 8 items'), 'the button counts the filled spot');
+  tap('scan_add');
+  await waitFor('back on the list', ns => !!control('add_item_field', ns), 15000);
+  await waitFor('eight to buy', ns => /^8 to buy/.test(control('subtitle', ns)?.text ?? ''));
+  shot('scan-06-list-with-the-filled-spot');
   console.log('scan e2e passed');
 }
